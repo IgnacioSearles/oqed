@@ -42,6 +42,18 @@ parity_u32          3.49x
 round_up_pow2_u32   3.24x
 ```
 
+functions with loops (toy benchmarks for the loop proofs, vs clang -O3):
+
+```
+parity_loop_u32     15.8x    proven       bit-clearing loop -> popcnt + and 1
+ctz_loop_u32         8.1x    proven       shift loop -> tzcnt
+mul_shift_add_u32   14.7x    bounded (4)  shift-and-add loop -> imul
+gcd_binary_u32       3.2x    bounded (1)  tzcnt/shrx + branchless min/max
+```
+
+bounded (N) = proven for every input the C's loops finish in N iterations or
+fewer. Z3 runs out on multiplication and on branches inside loops.
+
 numbers come from a WSL2 laptop, not a quiet benchmark box. the per-project
 write-ups are in [sweep/](sweep/README.md).
 
