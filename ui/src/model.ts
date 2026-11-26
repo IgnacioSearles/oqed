@@ -29,6 +29,7 @@ export interface Candidate {
   rejected?: { stage: RejectStage; reason: string; counterexample: Record<string, number> | null; at: number };
   status?: ProofStatus;
   statusReason?: string | null;
+  bound?: number | null;
   cycles?: Cycles;
   paired?: number; // speedup over the C build timed alternately with it (project functions)
   pairedBase?: Cycles; // that C build's numbers (logged since 2026-10-29; older logs: only the ratio)
@@ -153,6 +154,7 @@ export function buildRun(events: RunEvent[]): RunView {
         if (c) {
           c.status = e.status;
           c.statusReason = e.reason;
+          c.bound = e.bound;
         }
         break;
       }
@@ -298,7 +300,13 @@ export interface FunnelRow {
 }
 
 /** Candidates that got through each stage, and how many died there. */
-export function funnel(fn: FunctionView): { proposed: number; rows: FunnelRow[]; proven: number; tested: number } {
+export function funnel(fn: FunctionView): {
+  proposed: number;
+  rows: FunnelRow[];
+  proven: number;
+  bounded: number;
+  tested: number;
+} {
   const order = new Map(FUNNEL.map((f, i) => [f.stage, i]));
   const failedAt = new Array(FUNNEL.length).fill(0);
   let finished = 0;
@@ -318,6 +326,7 @@ export function funnel(fn: FunctionView): { proposed: number; rows: FunnelRow[];
     proposed: fn.candidates.length,
     rows,
     proven: fn.candidates.filter((c) => c.status === "proven").length,
+    bounded: fn.candidates.filter((c) => c.status === "bounded").length,
     tested: fn.candidates.filter((c) => c.status === "tested_only").length,
   };
 }

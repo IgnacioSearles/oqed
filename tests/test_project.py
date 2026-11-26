@@ -75,7 +75,7 @@ def test_scan_finds_ranks_and_slices(proj):
 def test_unsafe_lock_entry_is_applied_only_when_testing_passes(tmp_path):
     src = """
 #include <stdio.h>
-static int pc(unsigned x) { int n = 0; while (x) { n += (x >> 1) & 1; x >>= 2; } return n; }
+static int pc(unsigned x) { int n = 0; while (x > 100) { x -= (x >> 4) + 1; n++; } return n; }
 int main(int argc, char **argv) { printf("%d %d\\n", pc(0xF0F0u + argc), pc(argc)); return 0; }
 """
     (tmp_path / "prog.c").write_text(src)
@@ -93,15 +93,18 @@ int main(int argc, char **argv) { printf("%d %d\\n", pc(0xF0F0u + argc), pc(argc
         )  # fmt: skip
         return proc.stderr
 
-    # Counts the odd-position bits; the compilers keep the loop.
-    good = "\tand edi, 0xaaaaaaaa\n\tpopcnt eax, edi\n\tret\n"
-    wrong = "\tand edi, 0xaaaaaaaa\n\tpopcnt eax, edi\n\tand eax, 7\n\tret\n"
-    # The reference loops, so the proof is inconclusive: a proven entry is not trusted...
-    assert "pc: kept C (proof unknown" in build(good, "proven")
-    # ...a tested entry is substituted when differential testing passes...
-    assert "pc: UNSAFE: substituted on testing only" in build(good, "tested")
+    # Hundreds of iterations for large x, no closed form: the compilers keep the
+    # loop and the proof is only bounded. `good` is the same loop rotated;
+    # `wrong` gives up on x >= 2^31, far beyond the bound, where testing finds it.
+    loop = "\tjmp 2f\n1:\n\tmov ecx, edi\n\tshr ecx, 4\n\tnot ecx\n\tadd edi, ecx\n\tinc eax\n2:\n"
+    good = f"\txor eax, eax\n{loop}\tcmp edi, 100\n\tja 1b\n\tret\n"
+    wrong = f"\txor eax, eax\n\ttest edi, edi\n\tjs 3f\n{loop}\tcmp edi, 100\n\tja 1b\n3:\n\tret\n"
+    # A proven entry whose proof now only holds up to a bound is not trusted...
+    assert "pc: kept C (proof bounded" in build(good, "proven")
+    # ...a tested entry is substituted when differential testing passes too...
+    assert "pc: UNSAFE: substituted on a bounded proof and testing" in build(good, "tested")
     out = subprocess.run([str(tmp_path / "prog")], capture_output=True, text=True, check=True).stdout
-    assert out.split() == ["4", "0"]
+    assert out.split() == ["99", "0"]
     # ...and never when it fails.
     err = build(wrong, "tested")
     assert "pc: kept C" in err and "testing failed" in err

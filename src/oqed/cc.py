@@ -493,8 +493,9 @@ def _find(b: Build, e: lock.LockEntry) -> Definition | str:
 
 
 def _prove(sub: Substitution, original: Compiled, rewritten: Compiled) -> tuple[str, str]:
-    """("equivalent" | "unsafe" | "kept", why). `unsafe` means a `tested` entry
-    whose proof was inconclusive passed differential testing instead."""
+    """("equivalent" | "unsafe" | "kept", why). `unsafe` means a `tested` or
+    `bounded` entry whose proof was inconclusive or only bounded, and that
+    passed differential testing."""
     import logging
 
     logging.getLogger("angr").setLevel(logging.CRITICAL)  # e.g. "unicornlib.so" missing; not our concern
@@ -523,13 +524,16 @@ def _prove(sub: Substitution, original: Compiled, rewritten: Compiled) -> tuple[
     if r.status == "equivalent":
         return "equivalent", ""
     why = f"proof {r.status}: {r.reason or 'counterexample found'}"
-    if r.status == "unknown" and sub.entry.status == "tested":
+    if r.status in ("unknown", "bounded") and sub.entry.status in ("bounded", "tested"):
         try:
             tested = harness.difftest(t, ref, new)
         except RuntimeError as e:
             return "kept", f"{why}; could not test ({e})"
         if tested.passed:
-            return "unsafe", f"{why}; {tested.inputs_tested} test inputs agree"
+            agree = f"{tested.inputs_tested} test inputs agree"
+            if r.status == "bounded":
+                return "unsafe", f"proven up to {r.bound} loop iterations; {agree}"
+            return "unsafe", f"{why}; {agree}"
         return "kept", f"{why}; testing failed: {tested.reason}"
     return "kept", why
 
@@ -725,7 +729,8 @@ def _decide(
     opts = " ".join(a for a in cmd.flags if a.startswith(("-O", "-march")))
     for s in subs:
         if why := unsafe.get(s.entry.function):
-            notes.append(f"{src}: {s.entry.function}: UNSAFE: substituted on testing only ({why})")
+            how = "a bounded proof and testing" if why.startswith("proven up to") else "testing only"
+            notes.append(f"{src}: {s.entry.function}: UNSAFE: substituted on {how} ({why})")
             continue
         notes.append(
             f"{src}: {s.entry.function}: substituted (proven equivalent to this source with "

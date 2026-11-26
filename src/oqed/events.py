@@ -14,7 +14,7 @@ ModelTier = Literal["volume", "reasoning"]
 RejectStage = Literal[
     "parse", "duplicate", "assemble", "isa", "abi", "test", "verify", "estimate", "inline", "benchmark"
 ]
-ProofStatus = Literal["proven", "tested_only"]
+ProofStatus = Literal["proven", "bounded", "tested_only"]
 
 RUNS_DIR = Path(__file__).resolve().parents[2] / "runs"
 
@@ -88,6 +88,7 @@ class CandidateVerified(_Event):
     candidate_id: str
     status: ProofStatus
     reason: str | None = None  # why it is only tested, when the verifier could not decide
+    bound: int | None = None  # bounded: proven for inputs taking at most this many loop iterations
 
 
 class CandidateBenchmarked(_Event):

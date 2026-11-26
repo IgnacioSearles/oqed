@@ -1,0 +1,7 @@
+function = "parity_loop_u32"
+category = "bits"
+args = ["u32"]
+ret = "u32"
+loop_free = false
+source = "Kernighan bit clearing (loop bounded by the bit width)"
+license = "original"

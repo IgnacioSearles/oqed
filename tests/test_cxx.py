@@ -271,8 +271,9 @@ def test_oqed_cxx_substitutes_proves_and_guards_exceptions(cxx, cc):
     ]
     (root / "oqed.lock").write_text(lock.dumps(entries))
     err = _build(root, "-I.", "-Werror", cc=cc)  # flags the preprocessed file leaves unused
-    # varlen's C has a loop, so the proof can't decide; differential testing passes.
-    assert "varlen: UNSAFE: substituted on testing only (proof unknown" in err, err
+    # varlen's C has a loop bounded by the bits of v: the proof unrolls it all
+    # and proves the entry, though it was only tested when found.
+    assert "varlen: substituted (proven equivalent" in err, err
     assert "mix: UNSAFE: substituted on testing only" in err, err
     assert "spin: UNSAFE: substituted on testing only" in err, err
     # The overload the entry was found for, and only that one.

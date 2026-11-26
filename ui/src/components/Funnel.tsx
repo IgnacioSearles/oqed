@@ -60,7 +60,9 @@ export function Funnel({ fn }: { fn: FunctionView }) {
       </table>
       <div className="grid grid-cols-2 gap-x-4 gap-y-0.5 border-t border-rule px-2.5 py-2 sm:grid-cols-4">
         <span className="text-good">✓ proven {f.proven}</span>
-        <span className="text-warn">~ tested {f.tested}</span>
+        <span className="text-warn">
+          {f.bounded > 0 && <span className="mr-3 text-accent">◐ bounded {f.bounded}</span>}~ tested {f.tested}
+        </span>
         <span className="col-span-2 text-ink-3 sm:text-right">
           {fn.stopped ? "stopped early · " : ""}{fn.stalls.length} {fn.stalls.length === 1 ? "stall" : "stalls"} → reasoning tier</span>
       </div>

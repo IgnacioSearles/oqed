@@ -1,4 +1,5 @@
 import pytest
+from iced_x86 import Decoder, Mnemonic
 
 from oqed import baseline
 from oqed.isa import isa_violations
@@ -11,7 +12,8 @@ from oqed.toolchain import assemble, compile_to_asm, mca, record_layouts
 def test_baselines_assemble_within_isa(target, compiler):
     asm = compile_to_asm(target, compiler)
     code = assemble(asm)
-    assert code.endswith(b"\xc3")
+    # Not always last: gcc can put a loop after the ret.
+    assert any(i.mnemonic == Mnemonic.RET for i in Decoder(64, code))
     assert isa_violations(code, "x86-64-v3") == []
 
 

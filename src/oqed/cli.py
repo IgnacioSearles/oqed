@@ -113,6 +113,8 @@ def _print_event(e) -> None:
         case "candidate_verified":
             if e.status == "proven":
                 typer.secho(f"[{fn}]   proven equivalent", fg="green")
+            elif e.status == "bounded":
+                typer.secho(f"[{fn}]   bounded proof: {e.reason}", fg="cyan")
             else:
                 typer.secho(f"[{fn}]   tested only: {e.reason}", fg="yellow")
         case "new_best":
@@ -354,7 +356,7 @@ def optimize(
     lock_path: Path = typer.Option(Path("oqed.lock"), "--lock", help="lock file to write or update"),
     max_usd: float = typer.Option(1.0, help="spending cap when searching"),
     unsafe: bool = typer.Option(
-        False, help="also lock winners that passed testing but could not be proven (status `tested`)"
+        False, help="also lock winners that are only tested or bounded-proven (status `tested`, `bounded`)"
     ),
     top: int = typer.Option(
         None, help="project mode: search only the N most-called functions not yet in the lock"
@@ -446,6 +448,7 @@ def optimize(
         typer.secho("note: this run measured through call/ret; speedups are not inlined numbers", fg="yellow")
     asm = {e["candidate_id"]: e["asm"] for e in events if e["type"] == "candidate_proposed"}
     status = {e["candidate_id"]: e["status"] for e in events if e["type"] == "candidate_verified"}
+    bounds = {e["candidate_id"]: e.get("bound") for e in events if e["type"] == "candidate_verified"}
     bench = {e["candidate_id"]: e for e in events if e["type"] == "candidate_benchmarked"}
     best: dict[str, str] = {}
     for e in events:
@@ -457,8 +460,8 @@ def optimize(
         if targets and fid not in targets:
             continue
         st = status.get(cid)
-        if st != "proven" and not (unsafe and st == "tested_only"):
-            hint = " (--unsafe locks it)" if st == "tested_only" else ""
+        if st != "proven" and not (unsafe and st in ("bounded", "tested_only")):
+            hint = " (--unsafe locks it)" if st in ("bounded", "tested_only") else ""
             typer.echo(f"{fid}: skipped, best candidate is {st or 'unverified'}{hint}")
             continue
         t, b = _target(fid), bench[cid]
@@ -469,7 +472,8 @@ def optimize(
                 ret=t.ret,
                 march=config.get("march", DEFAULT_MARCH),
                 asm=asm[cid],
-                status="proven" if st == "proven" else "tested",
+                status={"proven": "proven", "bounded": "bounded"}.get(st, "tested"),
+                bound=bounds.get(cid) if st == "bounded" else None,
                 speedup=round(min(b["speedup_vs_clang"], b["speedup_vs_gcc"]), 2),
                 benchmark=fid,
                 run=path.stem,
@@ -480,7 +484,9 @@ def optimize(
                 symbol=t.symbol if t.lang == "c++" else None,
             )
         )
-        flag = "" if st == "proven" else ", UNSAFE: tested only"
+        flag = {"proven": "", "bounded": f", UNSAFE: proven up to {bounds.get(cid)} loop iterations"}.get(
+            st, ", UNSAFE: tested only"
+        )
         typer.echo(f"{fid}: {t.function} <- {cid} ({new[-1].speedup}x{flag})")
     old = lock.load(lock_path) if lock_path.exists() else []
     lock_path.write_text(lock.dumps(lock.merge(old, new)))

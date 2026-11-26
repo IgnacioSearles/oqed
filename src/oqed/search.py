@@ -10,10 +10,12 @@ times through call/ret instead (adds ~4.7 ticks per call and can rank
 candidates wrongly).
 
 Candidates that beat -O3 and could become the best are then checked by the
-SMT verifier: `proven` only when it decides equivalence, `tested_only` when it
-can't decide, and rejected with a counterexample when it finds one. A
-candidate that is not faster than a proven best skips the proof (it could not
-ship) and joins the population as `tested_only`.
+SMT verifier: `proven` only when it decides equivalence for every input,
+`bounded` when it proves it for every input the reference's loops finish in
+a bounded number of iterations on, `tested_only` when it can't decide, and
+rejected with a counterexample when it finds one. A candidate that is not
+faster than a proven best skips the proof (it could not ship) and joins the
+population as `tested_only`.
 """
 
 from __future__ import annotations
@@ -108,6 +110,9 @@ class SearchConfig:
     tricks_path: str | None = None  # the trick library (default: tricks.jsonl in the repo)
     march: str = DEFAULT_MARCH
     mcpu: str = DEFAULT_MCPU
+
+
+_STRENGTH = {"proven": 2, "bounded": 1, "tested_only": 0, None: -1}
 
 
 def _faster(c: Cycles, bar: Cycles, min_gain: float) -> bool:
@@ -769,8 +774,8 @@ class FunctionSearch:
             self.tried.append(f"{expl or '(no explanation)'} -> wrong for {args} (found by the SMT proof)")
             self.stall += 1
             return
-        status: ProofStatus = "proven" if v.status == "equivalent" else "tested_only"
-        self.emit(CandidateVerified, candidate_id=cid, status=status, reason=v.reason or None)
+        status: ProofStatus = {"equivalent": "proven", "bounded": "bounded"}.get(v.status, "tested_only")
+        self.emit(CandidateVerified, candidate_id=cid, status=status, reason=v.reason or None, bound=v.bound)
         self._accept(_Member(cid, asm, expl, cyc, status, est and est.report))
 
     async def _evaluate_project(
@@ -854,13 +859,13 @@ class FunctionSearch:
     def _accept(self, entry: _Member) -> None:
         """Add a correct, faster-than-C candidate to the population."""
         cfg, cid, cyc, status = self.config, entry.candidate_id, entry.cycles, entry.status
-        # Proven beats tested-only. Otherwise the incumbent stays best unless
-        # beaten by more than the noise; other candidates only join the
-        # population.
+        # Proven beats bounded beats tested-only. Otherwise the incumbent
+        # stays best unless beaten by more than the noise; other candidates
+        # only join the population.
         inc = self.best[0] if self.best else None
         if (
             inc is None
-            or (status == "proven" and inc.status != "proven")
+            or _STRENGTH[status] > _STRENGTH[inc.status]
             or (
                 status == inc.status
                 and (

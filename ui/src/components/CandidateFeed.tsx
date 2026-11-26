@@ -34,6 +34,13 @@ function outcome(c: Candidate) {
       </span>
     );
   }
+  if (c.status === "bounded") {
+    return (
+      <span className="text-accent" title={c.statusReason ?? undefined}>
+        ◐ proven up to {c.bound} loop iterations <span className="text-ink-2">{c.cycles?.median.toFixed(2)} ticks</span>
+      </span>
+    );
+  }
   if (c.status === "tested_only" && proofSkipped(c)) {
     return (
       <span className="text-ink-3" title={c.statusReason ?? undefined}>

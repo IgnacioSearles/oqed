@@ -1,0 +1,7 @@
+function = "bitreverse_loop_u32"
+category = "bits"
+args = ["u32"]
+ret = "u32"
+loop_free = false
+source = "bit reversal one bit at a time (fixed 32 iterations)"
+license = "original"

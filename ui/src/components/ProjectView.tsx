@@ -146,7 +146,7 @@ function Headline({
               {fmtNum(report.plain.median)} → {fmtNum(report.oqed.median)} {report.unit}
               {report.faster_runs != null && `, faster in ${report.faster_runs} of ${report.plain.runs.length} paired runs`}
               . Same source, no code changes: {report.applied} of {report.entries} lock entries substituted at build time (
-              {report.proven} proven, {report.tested} tested). `{report.test}` gives{" "}
+              {report.proven} proven, {report.bounded ? `${report.bounded} bounded, ` : ""}{report.tested} tested). `{report.test}` gives{" "}
               {report.test_output_identical ? "identical output" : "DIFFERENT output"}
               {report.output_files > 0 &&
                 ` and ${report.output_files_identical ? "byte-identical" : "DIFFERENT"} output files (${report.output_files})`}

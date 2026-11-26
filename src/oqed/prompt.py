@@ -141,7 +141,11 @@ HINTS = [
 
 def _listing(c: CandidateInfo, label: str | None = None) -> str:
     lat = f"{c.measured_latency:.2f} ticks" if c.measured_latency else "unmeasured"
-    status = {"proven": ", proven equivalent", "tested_only": ", tested"}.get(c.status or "", "")
+    status = {
+        "proven": ", proven equivalent",
+        "bounded": ", proven up to a loop bound",
+        "tested_only": ", tested",
+    }.get(c.status or "", "")
     head = f"{label}: " if label else "- "
     return f"{head}{c.explanation} ({lat}{status})\n```asm\n{c.asm.rstrip()}\n```"
 

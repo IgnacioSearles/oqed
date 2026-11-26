@@ -90,6 +90,7 @@ def report(project: Project, runs: int = 11, log=print) -> dict:
             "bench": project.bench or project.run,
             "entries": len(entries),
             "proven": sum(e.status == "proven" for e in entries),
+            "bounded": sum(e.status == "bounded" for e in entries),
             "tested": sum(e.status == "tested" for e in entries),
             "applied": len(applied),
             "notes": notes,

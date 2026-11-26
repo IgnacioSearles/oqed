@@ -37,6 +37,9 @@ function dropped(w: Win, report: RunIndexEntry | undefined): boolean {
  * Function speedups (the asm inlined into a loop, against the faster of
  * clang and gcc -O3) and whole-program speedups (the project's own
  * benchmark, a paired comparison) are different measures and say so. */
+/** Proven beats bounded beats tested. */
+const strength = (s: string | null | undefined) => ({ proven: 2, bounded: 1 })[s ?? ""] ?? 0;
+
 export function WinsBoard({ runs, onOpen }: { runs: RunIndexEntry[]; onOpen: (run: string, fn: string) => void }) {
   const [proven, setProven] = useState(false);
   const [measure, setMeasure] = useState<"all" | "function" | "program">("all");
@@ -59,8 +62,8 @@ export function WinsBoard({ runs, onOpen }: { runs: RunIndexEntry[]; onOpen: (ru
       const cur = best.get(key);
       const better =
         !cur ||
-        (w.status === "proven" && cur.status !== "proven") ||
-        ((w.status === "proven") === (cur.status === "proven") && w.speedup > cur.speedup);
+        strength(w.status) > strength(cur.status) ||
+        (strength(w.status) === strength(cur.status) && w.speedup > cur.speedup);
       if (better) best.set(key, { ...w, run, where });
     }
   }

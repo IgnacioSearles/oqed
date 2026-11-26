@@ -89,10 +89,6 @@ WRONG = {
     ),
     "bsr_undefined_on_zero": ("floor_log2_smear_u32", ("bsr eax, edi", "ret")),
     "absolute_memory_access": ("isolate_lowest_u32", ("mov eax, dword ptr [0x1000]", "ret")),
-    "correct_but_loops": (
-        "popcount_swar_u32",
-        ("xor eax, eax", "1:", "test edi, edi", "jz 2f", "blsr edi, edi", "inc eax", "jmp 1b", "2:", "ret"),
-    ),
 }
 
 
@@ -122,7 +118,7 @@ def test_single_input_bug_needs_the_proof():
 
 
 def test_unsupported_cases_are_unknown_not_rejected_as_wrong():
-    for case in ("bsr_undefined_on_zero", "absolute_memory_access", "correct_but_loops"):
+    for case in ("bsr_undefined_on_zero", "absolute_memory_access"):
         name, insns = WRONG[case]
         assert check_sync(load_target(name), clang(name), code(*insns)).status == "unknown", case
 
@@ -150,6 +146,12 @@ GOOD = {
         ("push rbx", "mov ebx, edi", "neg ebx", "and ebx, edi", "mov eax, ebx", "pop rbx", "ret"),
     ),
     "parity_popcnt": ("parity_u32", ("popcnt eax, edi", "and eax, 1", "ret")),
+    # A loop bounded by the bit width: every path returns within 32 iterations.
+    "popcount_loop": (
+        "popcount_swar_u32",
+        ("xor eax, eax", "1:", "test edi, edi", "jz 2f", "blsr edi, edi", "inc eax", "jmp 1b", "2:", "ret"),
+    ),
+    "tzcnt_for_a_loop": ("ctz_loop_u32", ("tzcnt eax, edi", "ret")),
     # A backward jump that is not a loop: the shared tail sits before the branch.
     "backward_jump_to_shared_tail": (
         "abs32",
@@ -165,11 +167,58 @@ def test_correct_rewrite_is_proven(case):
     assert r.status == "equivalent", r
 
 
-@pytest.mark.parametrize("target", load_all(), ids=lambda t: t.name)
+@pytest.mark.parametrize("target", [t for t in load_all() if t.loop_free], ids=lambda t: t.name)
 def test_clang_and_gcc_are_proven_equivalent(target):
     gcc = assemble(compile_to_asm(target, "gcc"))
     r = check_sync(target, clang(target.name), gcc)
     assert r.status == "equivalent", r
+
+
+# Loops whose every path ends within the bound: gcc's loop against clang's
+# (bitreverse: clang unrolls all 32 iterations, gcc keeps the loop).
+BOUNDED_LOOPS = ["ctz_loop_u32", "parity_loop_u32", "mul_shift_add_u32", "bitreverse_loop_u32"]
+
+
+@pytest.mark.parametrize("name", BOUNDED_LOOPS)
+def test_loops_with_a_bounded_trip_count_are_fully_proven(name):
+    t = load_target(name)
+    r = check_sync(t, clang(name), assemble(compile_to_asm(t, "gcc")))
+    assert r.status == "equivalent", r
+
+
+def test_a_wrong_fixed_loop_count_is_caught():
+    t = load_target("bitreverse_loop_u32")
+    loop31 = code("mov edx, 31", "xor eax, eax", "1:", "mov ecx, edi", "add eax, eax", "shr edi, 1",
+                  "and ecx, 1", "or eax, ecx", "dec edx", "jnz 1b", "ret")  # fmt: skip
+    r = check_sync(t, clang(t.name), loop31)
+    assert r.status == "not_equivalent", r
+
+
+# x mod 3 by subtraction: up to 1.4 billion iterations, so only a bounded proof.
+MOD3 = ("mov eax, edi", "1:", "cmp eax, 3", "jb 2f", "sub eax, 3", "jmp 1b", "2:", "ret")
+
+
+def test_long_loops_get_a_bounded_proof():
+    t = load_target("ctz_loop_u32")  # any u32 -> u32 signature
+    rotated = code("mov eax, edi", "jmp 2f", "1:", "add eax, -3", "2:", "cmp eax, 2", "ja 1b", "ret")
+    r = check_sync(t, code(*MOD3), rotated)
+    assert r.status == "bounded" and r.bound == 64, r
+
+
+def test_a_bug_within_the_bound_is_caught():
+    t = load_target("ctz_loop_u32")
+    stops_at_3 = code("mov eax, edi", "1:", "cmp eax, 3", "jbe 2f", "sub eax, 3", "jmp 1b", "2:", "ret")
+    r = check_sync(t, code(*MOD3), stops_at_3)
+    assert r.status == "not_equivalent" and r.counterexample["a"] % 3 == 0, r
+
+
+def test_a_bug_beyond_the_bound_is_not_seen():
+    """What a bounded proof leaves out: an input the reference takes more than
+    64 iterations on."""
+    t = load_target("ctz_loop_u32")
+    special = code("cmp edi, 1000", "je 3f", *MOD3, "3:", "mov eax, 7", "ret")
+    r = check_sync(t, code(*MOD3), special)
+    assert r.status == "bounded" and r.bound == 64, r
 
 
 def test_restart_does_not_break_other_checks():

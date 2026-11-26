@@ -1,0 +1,7 @@
+function = "digits_u32"
+category = "arith"
+args = ["u32"]
+ret = "u32"
+loop_free = false
+source = "decimal digit count by division (at most 9 iterations)"
+license = "original"

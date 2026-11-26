@@ -22,6 +22,16 @@ export function StatusBadge({
       </span>
     );
   }
+  if (status === "bounded") {
+    return (
+      <span
+        className={`${base} border-accent bg-accent-bg text-accent`}
+        title={reason ?? "Proven only for inputs the C's loops finish within a bounded number of iterations on"}
+      >
+        ◐ {short ? "bounded" : "bounded proof"}
+      </span>
+    );
+  }
   if (status === "tested_only") {
     return (
       <span

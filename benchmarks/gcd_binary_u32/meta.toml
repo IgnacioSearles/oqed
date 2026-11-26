@@ -1,0 +1,7 @@
+function = "gcd_binary_u32"
+category = "arith"
+args = ["u32", "u32"]
+ret = "u32"
+loop_free = false
+source = "Stein's binary GCD (iterations depend on the input)"
+license = "original"

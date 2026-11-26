@@ -65,6 +65,10 @@ write-ups are in [sweep/](sweep/README.md).
   `muse-wonder-1.0` gets the whole search history when progress stalls (it
   wrote zlib's winner). Muse Spark Open on Baseten can be the volume tier too.
 - **proofs:** symbolic execution (angr) + Z3 over every ABI-valid input.
+  loops get unrolled: when every path ends within 64 iterations (a fixed
+  count, or one bounded by the bits of the input) it's a full proof. longer
+  loops get a **bounded** proof: equal for every input the C's loops finish
+  within N iterations on, said as such, and locked only with `--unsafe`.
   anything it can't decide is labelled "tested, not proven", never "proven".
   a suite of deliberately wrong rewrites in `tests/test_verify.py` makes sure.
 - **fair fight:** candidates can only use instructions the baseline `-march`

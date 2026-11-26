@@ -1,0 +1,7 @@
+function = "isqrt_u32"
+category = "arith"
+args = ["u32"]
+ret = "u32"
+loop_free = false
+source = "digit-by-digit integer square root (at most 16 iterations)"
+license = "original"

@@ -12,7 +12,7 @@ export type RejectStage =
   | "estimate"
   | "inline"
   | "benchmark";
-export type ProofStatus = "proven" | "tested_only";
+export type ProofStatus = "proven" | "bounded" | "tested_only";
 
 export interface Cycles {
   median: number;
@@ -55,7 +55,7 @@ export interface TrickRef {
   function: string;
   project: string;
   explanation: string;
-  status: "proven" | "tested";
+  status: "proven" | "bounded" | "tested";
   speedup: number | null;
   similarity: number;
 }
@@ -90,6 +90,7 @@ export interface CandidateVerified extends Base {
   candidate_id: string;
   status: ProofStatus;
   reason?: string | null;
+  bound?: number | null; // bounded: proven for inputs taking at most this many loop iterations
 }
 
 export interface CandidateBenchmarked extends Base {
@@ -160,7 +161,7 @@ export interface ScannedFunction {
 
 export interface LockedEntry {
   function: string;
-  status: "proven" | "tested";
+  status: "proven" | "bounded" | "tested";
   speedup: number;
   run: string;
   candidate: string;
@@ -187,6 +188,7 @@ export interface ProjectReport {
   bench: string;
   entries: number;
   proven: number;
+  bounded?: number;
   tested: number;
   applied: number;
   test: string;
