@@ -1,0 +1,296 @@
+[
+  {
+    "project": "protobuf",
+    "workload": "showcase",
+    "compiler": "clang",
+    "unit": "ns/point",
+    "asm_applied": 7,
+    "c": {
+      "median": 66.569,
+      "speedup": 1.136,
+      "faster_runs": 11,
+      "output_identical": true
+    },
+    "asm": {
+      "median": 57.693,
+      "speedup": 1.31,
+      "faster_runs": 11,
+      "output_identical": true
+    },
+    "plain": 75.6,
+    "runs": 11
+  },
+  {
+    "project": "protobuf",
+    "workload": "mixed",
+    "compiler": "clang",
+    "unit": "ns/message",
+    "asm_applied": 7,
+    "c": {
+      "median": 65.146,
+      "speedup": 1.151,
+      "faster_runs": 11,
+      "output_identical": true
+    },
+    "asm": {
+      "median": 59.361,
+      "speedup": 1.263,
+      "faster_runs": 11,
+      "output_identical": true
+    },
+    "plain": 74.981,
+    "runs": 11
+  },
+  {
+    "project": "protobuf",
+    "workload": "small",
+    "compiler": "clang",
+    "unit": "ns/message",
+    "asm_applied": 7,
+    "c": {
+      "median": 51.942,
+      "speedup": 1.03,
+      "faster_runs": 10,
+      "output_identical": true
+    },
+    "asm": {
+      "median": 48.821,
+      "speedup": 1.096,
+      "faster_runs": 11,
+      "output_identical": true
+    },
+    "plain": 53.485,
+    "runs": 11
+  },
+  {
+    "project": "protobuf",
+    "workload": "large",
+    "compiler": "clang",
+    "unit": "ns/message",
+    "asm_applied": 7,
+    "c": {
+      "median": 70.896,
+      "speedup": 0.998,
+      "faster_runs": 6,
+      "output_identical": true
+    },
+    "asm": {
+      "median": 63.632,
+      "speedup": 1.112,
+      "faster_runs": 11,
+      "output_identical": true
+    },
+    "plain": 70.769,
+    "runs": 11
+  },
+  {
+    "project": "protobuf",
+    "workload": "cover",
+    "compiler": "clang",
+    "unit": "ns/message",
+    "asm_applied": 7,
+    "c": {
+      "median": 23366.685,
+      "speedup": 1.14,
+      "faster_runs": 11,
+      "output_identical": true
+    },
+    "asm": {
+      "median": 21718.355,
+      "speedup": 1.226,
+      "faster_runs": 11,
+      "output_identical": true
+    },
+    "plain": 26632.415,
+    "runs": 11
+  },
+  {
+    "project": "protobuf",
+    "workload": "unpack",
+    "compiler": "clang",
+    "unit": "ns/message",
+    "asm_applied": 7,
+    "c": {
+      "median": 87.382,
+      "speedup": 1.07,
+      "faster_runs": 11,
+      "output_identical": true
+    },
+    "asm": {
+      "median": 87.908,
+      "speedup": 1.063,
+      "faster_runs": 10,
+      "output_identical": true
+    },
+    "plain": 93.456,
+    "runs": 11
+  },
+  {
+    "project": "protobuf",
+    "workload": "showcase",
+    "compiler": "gcc",
+    "unit": "ns/point",
+    "asm_applied": 7,
+    "c": {
+      "median": 66.173,
+      "speedup": 1.199,
+      "faster_runs": 11,
+      "output_identical": true
+    },
+    "asm": {
+      "median": 59.803,
+      "speedup": 1.326,
+      "faster_runs": 11,
+      "output_identical": true
+    },
+    "plain": 79.321,
+    "runs": 11
+  },
+  {
+    "project": "protobuf",
+    "workload": "mixed",
+    "compiler": "gcc",
+    "unit": "ns/message",
+    "asm_applied": 7,
+    "c": {
+      "median": 66.665,
+      "speedup": 1.194,
+      "faster_runs": 11,
+      "output_identical": true
+    },
+    "asm": {
+      "median": 59.757,
+      "speedup": 1.332,
+      "faster_runs": 11,
+      "output_identical": true
+    },
+    "plain": 79.592,
+    "runs": 11
+  },
+  {
+    "project": "protobuf",
+    "workload": "small",
+    "compiler": "gcc",
+    "unit": "ns/message",
+    "asm_applied": 7,
+    "c": {
+      "median": 55.45,
+      "speedup": 1.121,
+      "faster_runs": 11,
+      "output_identical": true
+    },
+    "asm": {
+      "median": 48.102,
+      "speedup": 1.293,
+      "faster_runs": 11,
+      "output_identical": true
+    },
+    "plain": 62.186,
+    "runs": 11
+  },
+  {
+    "project": "protobuf",
+    "workload": "large",
+    "compiler": "gcc",
+    "unit": "ns/message",
+    "asm_applied": 7,
+    "c": {
+      "median": 69.534,
+      "speedup": 1.123,
+      "faster_runs": 11,
+      "output_identical": true
+    },
+    "asm": {
+      "median": 63.262,
+      "speedup": 1.235,
+      "faster_runs": 11,
+      "output_identical": true
+    },
+    "plain": 78.1,
+    "runs": 11
+  },
+  {
+    "project": "protobuf",
+    "workload": "cover",
+    "compiler": "gcc",
+    "unit": "ns/message",
+    "asm_applied": 7,
+    "c": {
+      "median": 23321.277,
+      "speedup": 1.206,
+      "faster_runs": 11,
+      "output_identical": true
+    },
+    "asm": {
+      "median": 21949.093,
+      "speedup": 1.281,
+      "faster_runs": 11,
+      "output_identical": true
+    },
+    "plain": 28114.655,
+    "runs": 11
+  },
+  {
+    "project": "protobuf",
+    "workload": "unpack",
+    "compiler": "gcc",
+    "unit": "ns/message",
+    "asm_applied": 7,
+    "c": {
+      "median": 86.422,
+      "speedup": 1.017,
+      "faster_runs": 10,
+      "output_identical": true
+    },
+    "asm": {
+      "median": 88.691,
+      "speedup": 0.991,
+      "faster_runs": 4,
+      "output_identical": true
+    },
+    "plain": 87.914,
+    "runs": 11
+  },
+  {
+    "project": "zlib",
+    "workload": "minigzip",
+    "compiler": "clang",
+    "unit": "CPU ms",
+    "asm_applied": 2,
+    "c": {
+      "median": 2570.785,
+      "speedup": 1.106,
+      "faster_runs": 11,
+      "output_identical": true
+    },
+    "asm": {
+      "median": 2423.66,
+      "speedup": 1.174,
+      "faster_runs": 11,
+      "output_identical": true
+    },
+    "plain": 2844.371,
+    "runs": 11
+  },
+  {
+    "project": "zlib",
+    "workload": "minigzip",
+    "compiler": "gcc",
+    "unit": "CPU ms",
+    "asm_applied": 2,
+    "c": {
+      "median": 2512.171,
+      "speedup": 1.114,
+      "faster_runs": 11,
+      "output_identical": true
+    },
+    "asm": {
+      "median": 2395.587,
+      "speedup": 1.168,
+      "faster_runs": 11,
+      "output_identical": true
+    },
+    "plain": 2798.39,
+    "runs": 11
+  }
+]
