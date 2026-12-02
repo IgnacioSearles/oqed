@@ -11,8 +11,9 @@ Speed comes from llvm-mca when neither the reference nor the candidate has a
 loop. llvm-mca reads a block as straight-line code and never follows a
 branch, so a loop costs it one iteration; a candidate that trades an
 instruction for a loop would look fast. Code with a loop, and any function
-that takes a buffer, is timed in the harness instead, against the reference
-timed in the same call.
+that takes a buffer, is timed in the harness instead, alternating with the
+reference, and a measured speedup within `MEASURED_NOISE` of 1 is a tie:
+timing noise must never pay.
 
 `feedback` says what went wrong in the words the search uses in its
 prompts, so a multi-turn environment can hand it back to the model.
@@ -35,6 +36,7 @@ from .verify import loop_heads
 
 CORRECT_CREDIT = 0.1  # what correct code earns at any speed
 SPEEDUP_CAP = 4.0  # the speedup that earns full reward
+MEASURED_NOISE = 1.10  # measured speedups closer to 1 than this count as a tie
 
 Stage = Literal["parse", "assemble", "isa", "test", "benchmark", "ok"]
 
@@ -152,16 +154,16 @@ def grade(
                 asm=asm,
             )
     try:
-        cand = harness.measure(code, target)
-        base = harness.measure(ref_code, target)
+        measured = harness.speedup(ref_code, code, target)
     except RuntimeError as e:
         return fail("benchmark", f"benchmark: {e}")
-    speedup = round(base.median / cand.median, 3)
+    # Timing on a busy machine wobbles a few percent even when paired: inside the band it is a tie, so copying
+    # the reference can never earn more than correctness.
+    speedup = 1.0 if 1 / MEASURED_NOISE < measured < MEASURED_NOISE else round(measured, 3)
     return Grade(
         score=score(speedup),
         stage="ok",
-        feedback=f"correct; measured {cand.median:.2f} vs clang -O3 {base.median:.2f} ticks/call "
-        f"({speedup}x)",
+        feedback=f"correct; measured {speedup}x the speed of clang -O3 (timed per call, alternating with it)",
         speedup=speedup,
         speed_source="measured",
         asm=asm,

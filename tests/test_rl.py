@@ -161,3 +161,13 @@ def test_check_tool_reports_what_grading_would():
     assert rl.check(t, ref, ref.asm).startswith("correct;")
     assert rl.AGENT_NOTE in rl.messages(t, ref, agent=True)[0]["content"]
     assert rl.AGENT_NOTE not in rl.messages(t, ref)[0]["content"]
+
+
+def test_copying_the_reference_is_a_tie_when_timed(tmp_path):
+    # Buffers are always timed: the reference's own code, byte for byte or with a dead nop after ret, earns
+    # correctness only.
+    t = write_target(tmp_path, "sum_u8")
+    ref = rl.reference(t)
+    for reply in (ref.asm, ref.asm + "\tnop\n"):
+        g = rl.grade(t, ref, f"<asm>\n{reply}</asm>")
+        assert g.speed_source == "measured" and g.speedup == 1.0 and g.score == rl.CORRECT_CREDIT

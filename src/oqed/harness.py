@@ -413,6 +413,20 @@ def bench_inputs(target: Target, seed: int = 1, n: int = BENCH_INPUTS) -> list[l
 BENCH_MEMORY_INPUTS = 64
 
 
+def speedup(reference: bytes, candidate: bytes, target: Target, rounds: int = 7, reps: int = 31) -> float:
+    """Reference ticks over candidate ticks, timed in alternation: the median of
+    `rounds` paired ratios, so both sides see the same machine state (load from
+    other processes, frequency changes). Identical code is exactly 1.0."""
+    if reference == candidate:
+        return 1.0
+    ratios = []
+    for _ in range(rounds):
+        base = measure(reference, target, reps=reps).median
+        cand = measure(candidate, target, reps=reps).median
+        ratios.append(base / cand)
+    return statistics.median(ratios)
+
+
 def measure(code: bytes, target: Target, latency: bool = True, reps: int = 101, iters: int = 4096) -> Cycles:
     """TSC ticks per call (call overhead included), median and interquartile
     range over `reps` samples, each averaging `iters` calls over `bench_inputs`.
