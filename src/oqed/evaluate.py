@@ -122,6 +122,21 @@ def run(
     return out
 
 
+def regrade(
+    samples: list[Sample], problems: list[Problem], workers: int = 8, prove: bool = False
+) -> list[Sample]:
+    """Grade stored samples again (after a change to the reward), from the assembly each one kept. Samples
+    that never parsed keep their grade: there is nothing to regrade."""
+    by_name = {p.name: p for p in problems}
+    todo = [(i, s) for i, s in enumerate(samples) if s.asm is not None]
+    out = list(samples)
+    with tempfile.TemporaryDirectory() as root, ProcessPoolExecutor(workers) as pool:
+        jobs = [(by_name[s.problem], f"<asm>\n{s.asm}</asm>", s.index, root, prove) for _, s in todo]
+        for (i, old), new in zip(todo, pool.map(_grade_one, jobs), strict=True):
+            out[i] = new.model_copy(update={"tokens_out": old.tokens_out, "truncated": old.truncated})
+    return out
+
+
 def summary(samples: list[Sample]) -> dict:
     """Headline numbers over all samples, and per problem source."""
 

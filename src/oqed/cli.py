@@ -276,6 +276,28 @@ def eval_cmd(
     typer.echo(f"samples in {out}")
 
 
+@app.command("eval-regrade")
+def eval_regrade(
+    samples_file: Path = typer.Argument(..., help="graded samples from `oqed eval`"),
+    problems_file: Path = typer.Argument(..., help="the problem set they were sampled on"),
+    workers: int = typer.Option(4, help="parallel graders (fewer keeps timing steadier)"),
+    prove: bool = typer.Option(False, help="run the SMT prover on every reply that beats -O3"),
+):
+    """Regrade stored samples with the current reward, rewriting them and their summary."""
+    import json
+
+    from . import evaluate, problems
+
+    samples = [
+        evaluate.Sample.model_validate_json(x) for x in samples_file.read_text().splitlines() if x.strip()
+    ]
+    result = evaluate.regrade(samples, problems.read(problems_file), workers, prove)
+    samples_file.write_text("".join(s.model_dump_json() + "\n" for s in result))
+    summary = evaluate.summary(result)
+    samples_file.with_suffix(".summary.json").write_text(json.dumps(summary, indent=2) + "\n")
+    typer.echo(json.dumps(summary["all"], indent=2))
+
+
 @app.command("inline-bench")
 def inline_bench(
     run: str = typer.Argument(..., help="run id or path to runs/<id>.jsonl"),
