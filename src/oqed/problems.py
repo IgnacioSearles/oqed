@@ -110,6 +110,19 @@ def _behavior(target: Target, code: bytes) -> str | None:
     return None
 
 
+def dedupe(problems: list[Problem]) -> tuple[list[Problem], int]:
+    """The first problem per distinct (signature, clang -O3 code), and how
+    many were dropped as duplicates."""
+    seen: set[tuple] = set()
+    out = []
+    for p in problems:
+        key = (tuple(p.args), p.ret, p.ref_asm)
+        if key not in seen:
+            seen.add(key)
+            out.append(p)
+    return out, len(problems) - len(out)
+
+
 def read(path: Path) -> list[Problem]:
     with path.open() as f:
         return [Problem.model_validate_json(line) for line in f if line.strip()]

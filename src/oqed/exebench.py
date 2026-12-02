@@ -31,7 +31,7 @@ from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 
 from .cc import _INT_TYPES, _ast
-from .problems import Problem, Split, finish
+from .problems import Problem, Split, dedupe, finish
 from .targets import MAX_ARGS, IntType
 from .toolchain import ToolError
 
@@ -247,15 +247,7 @@ def import_rows(
                 stats[res] += 1
             else:
                 kept.append(res)
-    seen: set[tuple] = set()
-    unique = []
-    for p in kept:
-        key = (tuple(p.args), p.ret, p.ref_asm)
-        if key in seen:
-            stats["duplicate"] += 1
-            continue
-        seen.add(key)
-        unique.append(p)
+    unique, stats["duplicate"] = dedupe(kept)
     found = licenses({_repo_of(p) for p in unique}, license_cache)
     out = []
     for p in unique:

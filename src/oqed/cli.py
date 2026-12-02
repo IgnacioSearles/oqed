@@ -220,6 +220,23 @@ def import_exebench(
     typer.echo(f"{len(found)} problems in {out} ({by_split['train']} train, {by_split['eval']} eval)")
 
 
+@app.command("generate")
+def generate_cmd(
+    count: int = typer.Option(1000, help="seeds to try (about half become problems)"),
+    start: int = typer.Option(0, help="first seed"),
+    out: Path = typer.Option(Path("data/generated.jsonl"), help="problem set to write"),
+    workers: int = typer.Option(8, help="parallel compile-and-test workers"),
+):
+    """Generate random C functions as problems."""
+    from . import gen, problems
+
+    found, stats = gen.generate_problems(range(start, start + count), workers)
+    problems.write(out, found)
+    for reason, n in stats.most_common():
+        typer.echo(f"  {n:7}  {reason}")
+    typer.echo(f"{len(found)} problems in {out}")
+
+
 @app.command("inline-bench")
 def inline_bench(
     run: str = typer.Argument(..., help="run id or path to runs/<id>.jsonl"),
