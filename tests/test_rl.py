@@ -72,6 +72,13 @@ def test_unassemblable_code_says_why(refs):
     assert g.score == 0.0 and g.stage == "assemble" and g.feedback.startswith("assemble:")
 
 
+@pytest.mark.parametrize("body", [["done:"], [".p2align 4", "done:"]])
+def test_body_without_instructions_is_an_assembly_failure(refs, body):
+    t, ref = refs("parity_u32")
+    g = rl.grade(t, ref, reply(*body))
+    assert g.score == 0.0 and g.stage == "assemble" and "no instructions" in g.feedback
+
+
 def test_instruction_outside_the_target_isa_scores_zero(refs):
     t, ref = refs("parity_u32")
     # AVX-512 is not in x86-64-v3.

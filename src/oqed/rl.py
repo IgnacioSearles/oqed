@@ -128,6 +128,8 @@ def grade(
         errs = fixup.errors(asm)
         detail = "; ".join(x.describe() for x in errs[:4]) or str(e).splitlines()[-1].split("Error: ")[-1]
         return fail("assemble", f"assemble: {detail}")
+    if not code:  # only comments, labels or directives: nothing to run
+        return fail("assemble", "assemble: the body has no instructions")
     if bad := forbidden_instructions(code) or isa_violations(code, march):
         return fail("isa", "isa: not allowed: " + ", ".join(bad))
 
