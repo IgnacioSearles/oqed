@@ -18,7 +18,9 @@ POPCOUNT = (
     "static inline int pop(unsigned int x)\n{\n  int c = 0;\n"
     "  while (x) { c += x & 1; x >>= 1; }\n  return c;\n}"
 )
-SUM = "long sum(const int *v, int n) { long s = 0; for (int i = 0; i < n; i++) s += (long)v[i] * 3; return s; }"
+SUM = (
+    "long sum(const int *v, int n) { long s = 0; for (int i = 0; i < n; i++) s += (long)v[i] * 3; return s; }"
+)
 
 
 def test_integer_function_is_kept_with_its_head_made_external(tmp_path):
