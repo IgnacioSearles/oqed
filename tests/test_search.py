@@ -327,3 +327,19 @@ def test_buffer_targets_get_pointer_notes_and_the_memory_contract(tmp_path):
     assert "a: pointer to b elements of u32 (b * 4 bytes) in rdi, b: u64 in rsi" in ctx
     assert "Returns nothing: only memory counts." in ctx and prompt.MEMORY_NOTE in ctx
     assert prompt.MEMORY_NOTE not in prompt.target_context(T, [], "")
+
+
+def test_search_on_a_buffer_function(tmp_path):
+    t = write_target(tmp_path, "sum_u8")
+    head = "xor eax, eax\ntest rsi, rsi\njz .Ldone\nxor ecx, ecx\n.Lloop:\nmovzx edx, byte ptr [rdi + rcx]\n"
+    tail = "add eax, edx\ninc rcx\ncmp rcx, rsi\n{jump} .Lloop\n.Ldone:\nret\n"
+    scalar = f"<explanation>scalar</explanation><asm>\n{head}{tail.format(jump='jne')}</asm>"
+    past_end = f"<explanation>off by one</explanation><asm>\n{head}{tail.format(jump='jbe')}</asm>"
+    mock = MockProvider([scalar, past_end], seed=1)
+    cfg = SearchConfig(waves=False, candidates=4, concurrency=1, stall_after=100, repairs=0)
+    run_id = asyncio.run(run_search([t], mock, mock, cfg, runs_dir=tmp_path / "runs"))
+    events = read_events(tmp_path / "runs" / f"{run_id}.jsonl")
+    rejected = {e.stage: e for e in events if e.type == "candidate_rejected"}
+    assert "crashed" in rejected["test"].reason
+    assert rejected["test"].counterexample["a"].startswith("u8[")
+    assert "not faster" in rejected["benchmark"].reason  # correct, but clang's loop is vectorized

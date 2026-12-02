@@ -79,7 +79,8 @@ class CandidateRejected(_Event):
     candidate_id: str
     stage: RejectStage
     reason: str
-    counterexample: dict[str, int] | None = None  # argument name -> value
+    # Argument name -> value; a buffer argument shows its first elements ("u8[5]: 3 0 255 7 1").
+    counterexample: dict[str, int | str] | None = None
 
 
 class CandidateVerified(_Event):

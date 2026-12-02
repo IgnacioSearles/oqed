@@ -312,10 +312,15 @@ class FunctionSearch:
         async with self.bench_lock:
             return {b.compiler: await asyncio.to_thread(inline.run, b) for b in built}
 
+    @property
+    def bench(self) -> Literal["inline", "call"]:
+        # An inlined block can't be handed buffers in the harness's arena.
+        return "call" if self.target.has_memory else self.config.bench
+
     async def _latency(self, asm: str, code: bytes) -> tuple[Cycles, dict[Compiler, Cycles]]:
         """The candidate's latency and the C's per compiler. Inlined, the C is
         timed in the same run, so both see the same machine state."""
-        if self.config.bench == "call":
+        if self.bench == "call":
             return await self._measure(code), self.base_cycles
         res = await self._measure_inline(asm)
         cand = min((r.dep_cand for r in res.values()), key=lambda c: c.median)
@@ -371,13 +376,15 @@ class FunctionSearch:
             await self._setup_project()
             return
         t, cfg = self.target, self.config
+        # With their constant pools: vectorized output reads splats and masks,
+        # and must run alone in the harness.
         computed = await asyncio.gather(
-            *(asyncio.to_thread(compute_baseline, t, c, cfg.march, cfg.mcpu) for c in COMPILERS)
+            *(asyncio.to_thread(compute_baseline, t, c, cfg.march, cfg.mcpu, True) for c in COMPILERS)
         )
         bases = dict(zip(COMPILERS, computed, strict=True))
         self.ref_code = assemble(bases["clang"].asm)
-        self.unit = _UNIT[cfg.bench]
-        if cfg.bench == "call":
+        self.unit = _UNIT[self.bench]
+        if self.bench == "call":
             self.base_cycles = {c: await self._measure(assemble(b.asm)) for c, b in bases.items()}
         else:
             # The program times the C on its own; the compiler's asm is just a placeholder candidate.
@@ -405,7 +412,7 @@ class FunctionSearch:
                     for c, b in bases.items()
                 ],
                 bases["clang"].mca.report,
-                LATENCY_NOTE[cfg.bench],
+                LATENCY_NOTE[self.bench],
             )
             + self._tricks_section()
         )
@@ -702,7 +709,9 @@ class FunctionSearch:
             est = await asyncio.to_thread(mca, asm, self.target, cfg.mcpu)
         except ToolError:
             est = None  # llvm-mca can't parse some asm gas takes; the estimate is only a filter
-        if est is not None and est.latency > self.mca_ceiling:
+        # Through a pointer llvm-mca has no latency chain, and loops over a
+        # buffer are counted once: no estimate to filter by.
+        if est is not None and est.latency > self.mca_ceiling and not self.target.has_memory:
             reject(
                 "estimate",
                 f"llvm-mca latency {est.latency}, far above -O3 (ceiling {self.mca_ceiling})",

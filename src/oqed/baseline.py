@@ -19,9 +19,15 @@ class CompilerBaseline(BaseModel):
 
 
 def compute(
-    target: Target, compiler: Compiler, march: str = DEFAULT_MARCH, mcpu: str = DEFAULT_MCPU
+    target: Target,
+    compiler: Compiler,
+    march: str = DEFAULT_MARCH,
+    mcpu: str = DEFAULT_MCPU,
+    constants: bool = False,
 ) -> CompilerBaseline:
-    asm = compile_to_asm(target, compiler, march)
+    """`constants`: with the constant pools the code reads, so it runs alone
+    (see `toolchain.constant_pools`)."""
+    asm = compile_to_asm(target, compiler, march, constants)
     try:
         report = mca(asm, target, mcpu)
     except ToolError as e:
