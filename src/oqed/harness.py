@@ -261,26 +261,63 @@ def _run(
     return oqed_harness.execute(code, regs, timeout_ms=2000, guard=guard, images=images)
 
 
+class _Inputs(BaseModel):
+    shown: list[tuple[int | str, ...]]  # typed values per input
+    regs: list[list[int]]
+    layout: _Layout | None = None  # with buffer arguments
+    cases: list[MemoryCase] = []
+
+    model_config = {"arbitrary_types_allowed": True}
+
+    @property
+    def arena(self) -> tuple[list[bool] | None, bytes | None]:
+        if self.layout is None:
+            return None, None
+        return self.layout.guard, b"".join(c.image for c in self.cases)
+
+
+def _inputs(target: Target, seed: int) -> _Inputs:
+    """The test inputs: `make_inputs` for integers, `memory_inputs` with buffers."""
+    if target.has_memory:
+        lay, cases = memory_inputs(target, seed=seed)
+        return _Inputs(shown=[c.shown for c in cases], regs=[c.regs for c in cases], layout=lay, cases=cases)
+    rng = random.Random(seed ^ 0x9E3779B9)
+    shown = make_inputs(target, seed=seed)
+    regs = [
+        [to_register(v, t, rng.getrandbits(32)) for v, t in zip(args, target.args, strict=True)]
+        for args in shown
+    ]
+    return _Inputs(shown=shown, regs=regs)
+
+
+def outcomes(target: Target, code: bytes, seed: int = 0) -> list[tuple[int | None, bytes]]:
+    """What `code` does on the test inputs: per input, the return value (None
+    for void) and the arena after the call if the call changed it (else
+    empty). Raises when it doesn't run to completion on all of them."""
+    inp = _inputs(target, seed)
+    guard, images = inp.arena
+    r = _run(code, inp.regs, guard, images)
+    if r.status != "ok":
+        raise RuntimeError(f"fails in the harness: {r.status}")
+    size = inp.layout.size if inp.layout else 0
+    out = []
+    for i, rax in enumerate(r.outputs):
+        after = r.memory[i * size : (i + 1) * size]
+        before = inp.cases[i].image if inp.cases else b""
+        written = after if after != before else b""
+        out.append((None if target.ret == "void" else ret_value(rax, target.ret), written))
+    return out
+
+
 def difftest(target: Target, reference: bytes, candidate: bytes, seed: int = 0) -> TestResult:
     """Run reference and candidate on the same inputs and compare results:
     the return value at its type's width, and for buffer arguments every
     byte of memory after the call."""
     names = _arg_names(target)
     void = target.ret == "void"
-    if target.has_memory:
-        lay, cases = memory_inputs(target, seed=seed)
-        shown = [c.shown for c in cases]
-        regs = [c.regs for c in cases]
-        guard, images = lay.guard, b"".join(c.image for c in cases)
-    else:
-        rng = random.Random(seed ^ 0x9E3779B9)
-        lay, cases = None, []
-        shown = make_inputs(target, seed=seed)
-        regs = [
-            [to_register(v, t, rng.getrandbits(32)) for v, t in zip(args, target.args, strict=True)]
-            for args in shown
-        ]
-        guard = images = None
+    inp = _inputs(target, seed)
+    shown, regs, lay, cases = inp.shown, inp.regs, inp.layout, inp.cases
+    guard, images = inp.arena
 
     def ret(rax: int) -> int | None:
         return None if void else ret_value(rax, target.ret)

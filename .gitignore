@@ -13,3 +13,6 @@ dist/
 runs/*
 !runs/demo/
 .oqed/
+
+# Problem sets and downloads; published to Hugging Face, not kept in git.
+data/

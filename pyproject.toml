@@ -33,6 +33,11 @@ oqed = "oqed.cli:main"
 oqed-cc = "oqed.cc:main"
 oqed-cxx = "oqed.cc:main_cxx"
 
+[project.optional-dependencies]
+corpus = [
+    "zstandard>=0.25.0",
+]
+
 [tool.ruff]
 line-length = 110
 

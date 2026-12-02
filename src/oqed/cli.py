@@ -201,6 +201,25 @@ def tricks_cmd(
     typer.echo(f"{len(lib)} tricks in {out or tricks.LIBRARY}")
 
 
+@app.command("import-exebench")
+def import_exebench(
+    sources: list[Path] = typer.Argument(..., help="ExeBench *.jsonl.zst files, or directories of them"),
+    out: Path = typer.Option(Path("data/exebench.jsonl"), help="problem set to write"),
+    workers: int = typer.Option(8, help="parallel compile-and-test workers"),
+):
+    """Turn real C functions from ExeBench into problems (needs `gh` for licenses)."""
+    from . import exebench, problems
+
+    found, stats = exebench.import_rows(
+        exebench.rows(sources), workers, license_cache=out.with_name("licenses.json")
+    )
+    problems.write(out, found)
+    for reason, n in stats.most_common():
+        typer.echo(f"  {n:7}  {reason}")
+    by_split = {s: sum(p.split == s for p in found) for s in ("train", "eval")}
+    typer.echo(f"{len(found)} problems in {out} ({by_split['train']} train, {by_split['eval']} eval)")
+
+
 @app.command("inline-bench")
 def inline_bench(
     run: str = typer.Argument(..., help="run id or path to runs/<id>.jsonl"),
