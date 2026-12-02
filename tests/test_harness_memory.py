@@ -1,11 +1,13 @@
 """Buffer arguments: memory is compared byte for byte after each call, and
 reading or writing past a buffer's end crashes on its guard page."""
 
+from pathlib import Path
+
 import oqed_harness
 import pytest
 
 from oqed import harness
-from oqed.targets import load_target
+from oqed.targets import Target, load_target
 from oqed.toolchain import assemble, compile_to_asm
 
 SOURCES = {
@@ -32,17 +34,22 @@ SOURCES = {
 }
 
 
+def write_target(d: Path, name: str) -> Target:
+    """One of SOURCES as a target directory in `d`."""
+    src, args, ret = SOURCES[name]
+    (d / "func.c").write_text(f"#include <stddef.h>\n#include <stdint.h>\n\n{src}")
+    (d / "meta.toml").write_text(
+        f'function = "{name}"\ncategory = "memory"\nargs = {args!r}\nret = "{ret}"\n'
+        'loop_free = false\nsource = "test"\nlicense = "original"\n'.replace("'", '"')
+    )
+    return load_target(d)
+
+
 @pytest.fixture(scope="module")
 def targets(tmp_path_factory):
     out = {}
-    for name, (src, args, ret) in SOURCES.items():
-        d = tmp_path_factory.mktemp(name)
-        (d / "func.c").write_text(f"#include <stddef.h>\n#include <stdint.h>\n\n{src}")
-        (d / "meta.toml").write_text(
-            f'function = "{name}"\ncategory = "memory"\nargs = {args!r}\nret = "{ret}"\n'
-            'loop_free = false\nsource = "test"\nlicense = "original"\n'.replace("'", '"')
-        )
-        t = load_target(d)
+    for name in SOURCES:
+        t = write_target(tmp_path_factory.mktemp(name), name)
         out[name] = (t, assemble(compile_to_asm(t, "clang", constants=True)))
     return out
 

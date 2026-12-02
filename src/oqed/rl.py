@@ -10,8 +10,9 @@ left to evaluation: they are too slow for a reward.
 Speed comes from llvm-mca when neither the reference nor the candidate has a
 loop. llvm-mca reads a block as straight-line code and never follows a
 branch, so a loop costs it one iteration; a candidate that trades an
-instruction for a loop would look fast. Code with a loop is timed in the
-harness instead, against the reference timed in the same call.
+instruction for a loop would look fast. Code with a loop, and any function
+that takes a buffer, is timed in the harness instead, against the reference
+timed in the same call.
 
 `feedback` says what went wrong in the words the search uses in its
 prompts, so a multi-turn environment can hand it back to the model.
@@ -25,12 +26,11 @@ from typing import Literal
 from pydantic import BaseModel
 
 from . import fixup, harness
-from .baseline import compute as compute_baseline
 from .isa import forbidden_instructions, isa_violations
 from .prompt import ParseError, parse_reply
 from .search import _describe_failure, _fix
 from .targets import Target
-from .toolchain import DEFAULT_MARCH, DEFAULT_MCPU, ToolError, assemble, mca
+from .toolchain import DEFAULT_MARCH, DEFAULT_MCPU, ToolError, assemble, compile_to_asm, mca
 from .verify import loop_heads
 
 CORRECT_CREDIT = 0.1  # what correct code earns at any speed
@@ -42,7 +42,7 @@ Stage = Literal["parse", "assemble", "isa", "test", "benchmark", "ok"]
 class Reference(BaseModel):
     """clang -O3 for one target, computed once and stored with the problem."""
 
-    asm: str
+    asm: str  # with its constant pools, so it runs alone
     mca_latency: float  # 0.0 when llvm-mca could not read the listing
 
 
@@ -56,8 +56,12 @@ class Grade(BaseModel):
 
 
 def reference(target: Target, march: str = DEFAULT_MARCH, mcpu: str = DEFAULT_MCPU) -> Reference:
-    base = compute_baseline(target, "clang", march, mcpu)
-    return Reference(asm=base.asm, mca_latency=base.mca.latency)
+    asm = compile_to_asm(target, "clang", march, constants=True)
+    try:
+        latency = mca(asm, target, mcpu).latency
+    except ToolError:
+        latency = 0.0
+    return Reference(asm=asm, mca_latency=latency)
 
 
 def score(speedup: float) -> float:
@@ -93,7 +97,8 @@ def grade(
     if not res.passed:
         return fail("test", _describe_failure("test", res.reason, res.counterexample))
 
-    if not loop_heads(code) and not loop_heads(ref_code) and ref.mca_latency > 0:
+    estimable = not target.has_memory and not loop_heads(code) and not loop_heads(ref_code)
+    if estimable and ref.mca_latency > 0:
         try:
             est = mca(asm, target, mcpu)
         except ToolError:

@@ -2,6 +2,7 @@
 reading a loop as one iteration."""
 
 import pytest
+from test_harness_memory import SUM_BODY, SUM_LOOP, write_target
 from test_verify import ROUND_UP_GOOD, WRONG
 
 from oqed import rl
@@ -103,3 +104,23 @@ def test_loop_is_timed_not_estimated(refs):
 )
 def test_score_is_log_scaled_and_capped(speedup, expected):
     assert rl.score(speedup) == pytest.approx(expected)
+
+
+@pytest.fixture(scope="module")
+def sum_u8(tmp_path_factory):
+    t = write_target(tmp_path_factory.mktemp("sum_u8"), "sum_u8")
+    return t, rl.reference(t)
+
+
+def test_memory_target_is_timed(sum_u8):
+    t, ref = sum_u8
+    # A byte-at-a-time loop against clang's vectorized one: correct, slower.
+    g = rl.grade(t, ref, reply(*SUM_LOOP, *SUM_BODY, "jne .Lloop", ".Ldone:", "ret"))
+    assert g.stage == "ok" and g.speed_source == "measured"
+    assert g.speedup < 1 and g.score == rl.CORRECT_CREDIT
+
+
+def test_reading_past_a_buffer_scores_zero(sum_u8):
+    t, ref = sum_u8
+    g = rl.grade(t, ref, reply(*SUM_LOOP, *SUM_BODY, "jbe .Lloop", ".Ldone:", "ret"))
+    assert g.score == 0.0 and g.stage == "test" and "crashed" in g.feedback
