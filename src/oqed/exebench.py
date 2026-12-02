@@ -10,10 +10,9 @@ functions, no globals). A pointer's length is the next argument named like
 a length (`n`, `len`, `size`, ...), or else one element; a guess the C
 function disagrees with crashes on the harness's guard pages and is dropped.
 
-Also dropped: functions that crash, return the same thing for every input,
-compile to three instructions or fewer, or give different results under clang
-and gcc (undefined behavior, usually), and duplicates of the same clang code.
-Each function keeps its repository's license; only permissive licenses are
+Then `problems.finish` applies the bar every problem meets (no crashes,
+not constant, not trivially short, clang and gcc agree), and duplicates of
+the same clang code are dropped. Each function keeps its repository's license; only permissive licenses are
 kept, since the problems get published. The train/eval split is by
 repository, so near-copies within a repository land on the same side.
 """
@@ -31,21 +30,10 @@ from collections.abc import Iterable, Iterator
 from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 
-from . import harness
 from .cc import _INT_TYPES, _ast
-from .isa import forbidden_instructions, isa_violations
-from .problems import Problem, Split
-from .targets import MAX_ARGS, IntType, Target
-from .toolchain import (
-    DEFAULT_MARCH,
-    DEFAULT_MCPU,
-    ToolError,
-    assemble,
-    compile_to_asm,
-    instruction_lines,
-    mca,
-)
-from .verify import loop_heads
+from .problems import Problem, Split, finish
+from .targets import MAX_ARGS, IntType
+from .toolchain import ToolError
 
 # SPDX ids of licenses that allow redistributing the code in a dataset.
 PERMISSIVE = {
@@ -62,7 +50,6 @@ PERMISSIVE = {
     "BSL-1.0",
 }
 EVAL_SHARE = 10  # one repository in this many goes to eval
-MIN_INSTRUCTIONS = 4  # clang code shorter than this leaves nothing to win
 LENGTH_NAME = re.compile(r"(?i)^(n|len|length|size|sz|count|cnt|num|nelem|nelems|nmemb|nitems|width|w)$")
 FIELDS = ("path", "fname", "func_def", "real_deps", "ref")  # what the import reads of a row
 _DROPPED_SPECIFIERS = re.compile(r"\b(static|inline|__inline__|__inline|extern)\b")
@@ -208,40 +195,7 @@ def convert(row: dict, work: Path) -> Problem | str:
     if isinstance(fit, str):
         return fit
     draft.args, draft.ret = fit
-    try:
-        target = draft.target(work)
-        asm = compile_to_asm(target, "clang", constants=True)
-        code = assemble(asm)
-    except (ToolError, ValueError):
-        return "calls or globals"
-    if forbidden_instructions(code) or isa_violations(code, DEFAULT_MARCH):
-        return "instructions"
-    if len(instruction_lines(asm)) < MIN_INSTRUCTIONS:
-        return "trivial"
-    if why := _behavior(target, code):
-        return why
-    draft.ref_asm, draft.loop_free = asm, not loop_heads(code)
-    try:
-        draft.mca_latency = mca(asm, target, DEFAULT_MCPU).latency
-    except ToolError:
-        pass
-    return draft
-
-
-def _behavior(target: Target, code: bytes) -> str | None:
-    try:
-        results = harness.outcomes(target, code)
-    except RuntimeError:
-        return "crashes"
-    if len(set(results)) == 1:
-        return "constant"
-    try:
-        gcc = assemble(compile_to_asm(target, "gcc", constants=True))
-    except ToolError:
-        return "calls or globals"
-    if not harness.difftest(target, code, gcc).passed:
-        return "clang and gcc disagree"
-    return None
+    return finish(draft, work)
 
 
 def _convert_one(args: tuple[dict, str]) -> Problem | str:

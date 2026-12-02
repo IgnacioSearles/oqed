@@ -3,6 +3,12 @@
 
 A problem becomes a `Target` by writing it out as a target directory (see
 `Problem.target`), so every tool that takes a target takes a problem.
+
+`finish` is the bar every source of problems shares: the function must run
+alone in the harness (no calls or globals), compile to enough instructions
+to leave something to win, not crash, not be constant, and give the same
+results under clang and gcc (a difference usually means undefined behavior,
+which would make "correct" ambiguous).
 """
 
 from __future__ import annotations
@@ -13,10 +19,23 @@ from typing import Literal
 
 from pydantic import BaseModel
 
+from . import harness
+from .isa import forbidden_instructions, isa_violations
 from .lock import _toml_str
 from .targets import ArgType, RetType, Target, load_target
+from .toolchain import (
+    DEFAULT_MARCH,
+    DEFAULT_MCPU,
+    ToolError,
+    assemble,
+    compile_to_asm,
+    instruction_lines,
+    mca,
+)
+from .verify import loop_heads
 
 Split = Literal["train", "eval"]
+MIN_INSTRUCTIONS = 4  # clang code shorter than this leaves nothing to win
 
 
 class Problem(BaseModel):
@@ -49,6 +68,46 @@ class Problem(BaseModel):
         lines += [f"args = [{', '.join(map(_toml_str, self.args))}]", f"ret = {_toml_str(self.ret)}"]
         (d / "meta.toml").write_text("\n".join(lines) + "\n")
         return load_target(d)
+
+
+def finish(draft: Problem, work: Path) -> Problem | str:
+    """`draft` with its clang -O3 code filled in, or why it is no problem.
+    Its target directory goes under `work`."""
+    try:
+        target = draft.target(work)
+        asm = compile_to_asm(target, "clang", constants=True)
+        code = assemble(asm)
+    except (ToolError, ValueError):
+        return "calls or globals"
+    if forbidden_instructions(code) or isa_violations(code, DEFAULT_MARCH):
+        return "instructions"
+    if len(instruction_lines(asm)) < MIN_INSTRUCTIONS:
+        return "trivial"
+    if why := _behavior(target, code):
+        return why
+    try:
+        latency = mca(asm, target, DEFAULT_MCPU).latency
+    except ToolError:
+        latency = 0.0
+    return draft.model_copy(
+        update={"ref_asm": asm, "loop_free": not loop_heads(code), "mca_latency": latency}
+    )
+
+
+def _behavior(target: Target, code: bytes) -> str | None:
+    try:
+        results = harness.outcomes(target, code)
+    except RuntimeError:
+        return "crashes"
+    if len(set(results)) == 1:
+        return "constant"
+    try:
+        gcc = assemble(compile_to_asm(target, "gcc", constants=True))
+    except ToolError:
+        return "calls or globals"
+    if not harness.difftest(target, code, gcc).passed:
+        return "clang and gcc disagree"
+    return None
 
 
 def read(path: Path) -> list[Problem]:
