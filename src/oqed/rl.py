@@ -72,13 +72,25 @@ SPEED_NOTE = (
 )
 
 
-AGENT_NOTE = (
-    "You have a `check` tool. Pass it a function body (what you would put in <asm>) and it says "
-    "whether the code assembles, whether it matches the C on the test inputs (or the first input "
-    "where it doesn't), and how fast it is against clang -O3. Calls are limited. Your final reply, "
-    "in the format above, is the answer that gets graded."
-)
-AGENT_SYSTEM = f"{SYSTEM}\n\n{AGENT_NOTE}"
+def agent_note(max_checks: int | None = None) -> str:
+    """The `check` tool's instructions. With `max_checks`, the budget is stated: a model that does not know it
+    spends its turns on checks the environment refuses and never answers."""
+    limit = f"You may call it at most {max_checks} times." if max_checks is not None else "Calls are limited."
+    return (
+        "You have a `check` tool. Pass it a function body (what you would put in <asm>) and it says "
+        "whether the code assembles, whether it matches the C on the test inputs (or the first input "
+        f"where it doesn't), and how fast it is against clang -O3. {limit} Your final reply, "
+        "in the format above, is the answer that gets graded: if you change a body after checking it, "
+        "check it again, since a wrong final answer scores nothing."
+    )
+
+
+def agent_system(max_checks: int | None = None) -> str:
+    return f"{SYSTEM}\n\n{agent_note(max_checks)}"
+
+
+AGENT_NOTE = agent_note()
+AGENT_SYSTEM = agent_system()
 
 
 def messages(target: Target, ref: Reference, agent: bool = False) -> list[dict]:

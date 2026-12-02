@@ -178,3 +178,8 @@ def test_copying_the_reference_is_a_tie_when_timed(tmp_path):
     for reply in (ref.asm, ref.asm + "\tnop\n"):
         g = rl.grade(t, ref, f"<asm>\n{reply}</asm>")
         assert g.speed_source == "measured" and g.speedup == 1.0 and g.score == rl.CORRECT_CREDIT
+
+
+def test_agent_note_states_the_check_budget():
+    assert "at most 4 times" in rl.agent_system(4) and rl.agent_system(4).startswith(rl.SYSTEM)
+    assert "at most" not in rl.AGENT_NOTE
