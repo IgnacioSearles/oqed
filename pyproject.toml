@@ -3,6 +3,8 @@ name = "oqed"
 version = "0.1.0"
 description = "LLM-guided x86-64 superoptimizer with formal equivalence proofs"
 requires-python = ">=3.12,<3.13"
+license = "MIT"
+license-files = ["LICENSE"]
 dependencies = [
     "oqed-harness",
     "angr>=10.0.5",
