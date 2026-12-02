@@ -77,6 +77,7 @@ AGENT_NOTE = (
     "where it doesn't), and how fast it is against clang -O3. Calls are limited. Your final reply, "
     "in the format above, is the answer that gets graded."
 )
+AGENT_SYSTEM = f"{SYSTEM}\n\n{AGENT_NOTE}"
 
 
 def messages(target: Target, ref: Reference, agent: bool = False) -> list[dict]:
@@ -86,9 +87,8 @@ def messages(target: Target, ref: Reference, agent: bool = False) -> list[dict]:
     base = BaselineInfo(compiler="clang", asm=ref.asm, mca_latency=ref.mca_latency, mca_rthroughput=0.0,
                         measured_latency=None)  # fmt: skip
     context = target_context(target, [base], "", SPEED_NOTE)
-    system = f"{SYSTEM}\n\n{AGENT_NOTE}" if agent else SYSTEM
     return [
-        {"role": "system", "content": system},
+        {"role": "system", "content": AGENT_SYSTEM if agent else SYSTEM},
         {"role": "user", "content": f"{context}\n\nWrite a faster equivalent of the compiler output."},
     ]
 
