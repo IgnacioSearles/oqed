@@ -151,3 +151,13 @@ def test_prompt_shows_the_code_to_beat_and_the_memory_contract(tmp_path):
     assert MEMORY_NOTE not in text
     m = write_target(tmp_path, "sum_u8")
     assert MEMORY_NOTE in rl.messages(m, rl.reference(m))[1]["content"]
+
+
+def test_check_tool_reports_what_grading_would():
+    t = load_target("clamp_u8")
+    ref = rl.reference(t)
+    assert rl.check(t, ref, "frobnicate eax\nret").startswith("assemble:")
+    assert rl.check(t, ref, "mov eax, edi\nret").startswith("test:")
+    assert rl.check(t, ref, ref.asm).startswith("correct;")
+    assert rl.AGENT_NOTE in rl.messages(t, ref, agent=True)[0]["content"]
+    assert rl.AGENT_NOTE not in rl.messages(t, ref)[0]["content"]

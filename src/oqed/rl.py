@@ -71,16 +71,34 @@ SPEED_NOTE = (
 )
 
 
-def messages(target: Target, ref: Reference) -> list[dict]:
-    """The one-shot prompt for a problem: the C, the clang -O3 code to beat,
-    and (for buffers) the memory contract. Training and evaluation use it."""
+AGENT_NOTE = (
+    "You have a `check` tool. Pass it a function body (what you would put in <asm>) and it says "
+    "whether the code assembles, whether it matches the C on the test inputs (or the first input "
+    "where it doesn't), and how fast it is against clang -O3. Calls are limited. Your final reply, "
+    "in the format above, is the answer that gets graded."
+)
+
+
+def messages(target: Target, ref: Reference, agent: bool = False) -> list[dict]:
+    """The prompt for a problem: the C, the clang -O3 code to beat, and (for
+    buffers) the memory contract. With `agent`, the system turn also explains
+    the `check` tool. Training and evaluation use it."""
     base = BaselineInfo(compiler="clang", asm=ref.asm, mca_latency=ref.mca_latency, mca_rthroughput=0.0,
                         measured_latency=None)  # fmt: skip
     context = target_context(target, [base], "", SPEED_NOTE)
+    system = f"{SYSTEM}\n\n{AGENT_NOTE}" if agent else SYSTEM
     return [
-        {"role": "system", "content": SYSTEM},
+        {"role": "system", "content": system},
         {"role": "user", "content": f"{context}\n\nWrite a faster equivalent of the compiler output."},
     ]
+
+
+def check(
+    target: Target, ref: Reference, asm: str, march: str = DEFAULT_MARCH, mcpu: str = DEFAULT_MCPU
+) -> str:
+    """The `check` tool: the feedback grading `asm` as a final answer would
+    give, without the score, so checking teaches nothing grading wouldn't."""
+    return grade(target, ref, f"<asm>\n{asm}\n</asm>", march, mcpu).feedback
 
 
 def score(speedup: float) -> float:
