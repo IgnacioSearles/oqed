@@ -134,14 +134,15 @@ def _normalize(asm: str) -> str:
     return "\n".join(" ".join(ln.lower().split()) for ln in asm.splitlines() if ln.strip())
 
 
-def _args(ce: dict[str, int]) -> str:
+def _args(ce: dict[str, int | str]) -> str:
     return ", ".join(f"{k}={v}" for k, v in ce.items())
 
 
 def _describe_failure(stage: str, reason: str, ce: harness.Counterexample | None) -> str:
     text = f"{stage}: {reason}"
     if ce:
-        text += f" for {_args(ce.args)} (expected {ce.expected}, got {ce.got})"
+        at = f"{ce.where}: " if ce.where else ""
+        text += f" for {_args(ce.args)} ({at}expected {ce.expected}, got {ce.got})"
         if ce.needs_upper_bits:
             text += "; it only fails when the undefined upper 32 bits of an argument are nonzero"
     return text

@@ -18,7 +18,7 @@ import oqed_harness
 from pydantic import BaseModel
 
 from .events import Cycles
-from .targets import IntType, Target, bit_width, is_signed
+from .targets import Buffer, IntType, Target, bit_width, buffer, is_signed
 
 MAX_INPUTS = 60_000
 _MASK64 = (1 << 64) - 1
@@ -70,12 +70,17 @@ def make_inputs(target: Target, n_random: int = 4000, seed: int = 0) -> list[tup
 
 
 class Counterexample(BaseModel):
-    args: dict[str, int]  # typed argument values, named a, b, c, ...
-    expected: int
+    # Typed argument values, named a, b, c, ...; a buffer argument shows its
+    # first elements, e.g. "u8[5]: 3 0 255 7 1".
+    args: dict[str, int | str]
+    expected: int | None  # None: the call returned nothing to compare
     got: int | None
     # Set when the mismatch only occurs with nonzero upper register bits,
     # which the ABI leaves undefined.
     needs_upper_bits: bool = False
+    # For a memory mismatch: the first element that differs, e.g. "a[3]"
+    # (expected and got are then its values), or "memory outside the buffers".
+    where: str | None = None
 
 
 class TestResult(BaseModel):
@@ -89,30 +94,186 @@ def _arg_names(target: Target) -> list[str]:
     return [chr(ord("a") + i) for i in range(len(target.args))]
 
 
-def _run(code: bytes, regs: list[list[int]]) -> oqed_harness.ExecResult:
-    return oqed_harness.execute(code, regs, timeout_ms=2000)
+# Memory inputs. Each buffer gets its own data pages, the buffer at their
+# very end and a guard page after it, so a read or write past the end
+# crashes; the bytes before it are random, so code that reads them gets a
+# different result. Pointers are addresses in the arena (oqed_harness.ARENA_BASE).
+
+PAGE = oqed_harness.PAGE
+MEM_INPUTS = 600
+MAX_ELEMS = 256  # elements in a buffer whose length is an argument
+LENGTH_EDGES = [0, 1, 2, 3, 4, 5, 7, 8, 9, 15, 16, 17, 31, 32, 33, 63, 64, 65, 127, 128, 255, 256]
+
+
+class _Layout:
+    """Where each buffer argument lives in the arena."""
+
+    def __init__(self, target: Target):
+        self.guard: list[bool] = []
+        self.end: dict[int, int] = {}  # argument index -> arena offset just past its data pages
+        for i, a in enumerate(target.args):
+            if (b := buffer(a)) is None:
+                continue
+            most = (b.count if b.count is not None else MAX_ELEMS) * b.elem_bytes
+            pages = max(1, -(-most // PAGE))
+            self.guard += [False] * pages + [True]
+            self.end[i] = (len(self.guard) - 1) * PAGE
+
+    @property
+    def size(self) -> int:
+        return len(self.guard) * PAGE
+
+
+def _length_limit(target: Target, idx: int) -> int:
+    """The largest value length argument `idx` may take."""
+    t = target.args[idx]
+    return min(MAX_ELEMS, (1 << (bit_width(t) - is_signed(t))) - 1)
+
+
+def _fill(rng: random.Random, n: int, elem_bytes: int) -> bytes:
+    """Buffer contents: random bytes, small element values, or mostly zeros."""
+    mode = rng.random()
+    if mode < 0.5:
+        return rng.randbytes(n)
+    if mode < 0.75:
+        return b"".join(rng.randrange(16).to_bytes(elem_bytes, "little") for _ in range(n // elem_bytes))
+    return bytes(rng.randrange(256) if rng.random() < 0.1 else 0 for _ in range(n))
+
+
+class MemoryCase(BaseModel):
+    shown: tuple[int | str, ...]  # typed values; buffers as in Counterexample.args
+    counts: dict[int, int]  # buffer argument index -> elements
+    regs: list[int]  # with junk in the undefined upper bits
+    clean: list[int]  # the same with those bits zero
+    image: bytes
+
+
+def memory_inputs(target: Target, n: int = MEM_INPUTS, seed: int = 0) -> tuple[_Layout, list[MemoryCase]]:
+    """Inputs for a target with buffer arguments: lengths cover the edges
+    (0, 1, around powers of two) and random values up to MAX_ELEMS."""
+    rng = random.Random(seed)
+    lay = _Layout(target)
+    sizes = {b.count_arg for a in target.args if (b := buffer(a)) and b.count_arg is not None}
+    cases = []
+    for k in range(n):
+        typed: list[int] = []
+        for i, t in enumerate(target.args):
+            if buffer(t):
+                typed.append(0)  # filled in below
+            elif i in sizes:
+                hi = _length_limit(target, i)
+                edges = [e for e in LENGTH_EDGES if e <= hi]
+                typed.append(edges[k] if k < len(edges) else rng.randrange(hi + 1))
+            elif rng.random() < 0.25:
+                typed.append(rng.choice(edge_values(t)))
+            else:
+                typed.append(_wrap(rng.getrandbits(bit_width(t)), t))
+        image = bytearray(lay.size)
+        regs, clean, shown, counts = [], [], [], {}
+        for i, t in enumerate(target.args):
+            if (b := buffer(t)) is None:
+                junk = rng.getrandbits(32)
+                regs.append(to_register(typed[i], t, junk))
+                clean.append(to_register(typed[i], t, 0))
+                shown.append(typed[i])
+                continue
+            count = b.count if b.count is not None else typed[b.count_arg]
+            nbytes = count * b.elem_bytes
+            end = lay.end[i]
+            start = end - nbytes
+            # Random bytes from the start of this buffer's data pages up to the buffer.
+            first = max((e for j, e in lay.end.items() if j < i), default=-PAGE) + PAGE
+            image[first:start] = rng.randbytes(start - first)
+            image[start:end] = _fill(rng, nbytes, b.elem_bytes)
+            addr = oqed_harness.ARENA_BASE + start
+            regs.append(addr)
+            clean.append(addr)
+            counts[i] = count
+            elems = [
+                _wrap(int.from_bytes(image[start + j : start + j + b.elem_bytes], "little"), b.elem)
+                for j in range(0, min(nbytes, 8 * b.elem_bytes), b.elem_bytes)
+            ]
+            more = " ..." if count > 8 else ""
+            shown.append(
+                f"{b.elem}[{count}]: " + " ".join(map(str, elems)) + more if count else f"{b.elem}[0]"
+            )
+        cases.append(
+            MemoryCase(shown=tuple(shown), counts=counts, regs=regs, clean=clean, image=bytes(image))
+        )
+    return lay, cases
+
+
+def _memory_diff(
+    target: Target, lay: _Layout, case: MemoryCase, ref: bytes, cand: bytes
+) -> tuple[str, int, int] | None:
+    """The first difference in the arena after a call: (where, expected, got)."""
+    if ref == cand:
+        return None
+    off = next(j for j in range(len(ref)) if ref[j] != cand[j])
+    for i, count in case.counts.items():
+        b = buffer(target.args[i])
+        start = lay.end[i] - count * b.elem_bytes
+        if start <= off < lay.end[i]:
+            k = (off - start) // b.elem_bytes
+            at = start + k * b.elem_bytes
+
+            def elem(m: bytes, at: int = at, b: Buffer = b) -> int:
+                return _wrap(int.from_bytes(m[at : at + b.elem_bytes], "little"), b.elem)
+
+            return f"{chr(ord('a') + i)}[{k}]", elem(ref), elem(cand)
+    return "memory outside the buffers", ref[off], cand[off]
+
+
+def _run(
+    code: bytes, regs: list[list[int]], guard: list[bool] | None = None, images: bytes | None = None
+) -> oqed_harness.ExecResult:
+    return oqed_harness.execute(code, regs, timeout_ms=2000, guard=guard, images=images)
 
 
 def difftest(target: Target, reference: bytes, candidate: bytes, seed: int = 0) -> TestResult:
-    """Run reference and candidate on the same inputs and compare results."""
-    rng = random.Random(seed ^ 0x9E3779B9)
-    typed = make_inputs(target, seed=seed)
-    regs = [
-        [to_register(v, t, rng.getrandbits(32)) for v, t in zip(args, target.args, strict=True)]
-        for args in typed
-    ]
+    """Run reference and candidate on the same inputs and compare results:
+    the return value at its type's width, and for buffer arguments every
+    byte of memory after the call."""
     names = _arg_names(target)
+    void = target.ret == "void"
+    if target.has_memory:
+        lay, cases = memory_inputs(target, seed=seed)
+        shown = [c.shown for c in cases]
+        regs = [c.regs for c in cases]
+        guard, images = lay.guard, b"".join(c.image for c in cases)
+    else:
+        rng = random.Random(seed ^ 0x9E3779B9)
+        lay, cases = None, []
+        shown = make_inputs(target, seed=seed)
+        regs = [
+            [to_register(v, t, rng.getrandbits(32)) for v, t in zip(args, target.args, strict=True)]
+            for args in shown
+        ]
+        guard = images = None
 
-    ref = _run(reference, regs)
+    def ret(rax: int) -> int | None:
+        return None if void else ret_value(rax, target.ret)
+
+    def one(i: int) -> tuple[list[int], list[bool] | None, bytes | None]:
+        """Input i with the undefined upper bits cleared, to run alone."""
+        if cases:
+            return cases[i].clean, guard, cases[i].image
+        return [to_register(v, t, 0) for v, t in zip(shown[i], target.args, strict=True)], None, None
+
+    def mem(r: oqed_harness.ExecResult, i: int) -> bytes:
+        return r.memory[i * lay.size : (i + 1) * lay.size]
+
+    ref = _run(reference, regs, guard, images)
     if ref.status != "ok":
         raise RuntimeError(f"reference failed in the harness: {ref.status}")
-    cand = _run(candidate, regs)
+    cand = _run(candidate, regs, guard, images)
 
-    def cex(i: int, got: int | None) -> Counterexample:
+    def cex(i: int, got: int | None, expected: int | None = None, where: str | None = None) -> Counterexample:
         return Counterexample(
-            args=dict(zip(names, typed[i], strict=True)),
-            expected=ret_value(ref.outputs[i], target.ret),
+            args=dict(zip(names, shown[i], strict=True)),
+            expected=ret(ref.outputs[i]) if where is None else expected,
             got=got,
+            where=where,
         )
 
     if cand.status == "timeout":
@@ -122,7 +283,7 @@ def difftest(target: Target, reference: bytes, candidate: bytes, seed: int = 0) 
         return TestResult(
             passed=False,
             reason=f"crashed ({sig or cand.signal or 'nonzero exit'})",
-            counterexample=cex(cand.completed, None) if cand.completed < len(typed) else None,
+            counterexample=cex(cand.completed, None) if cand.completed < len(shown) else None,
             inputs_tested=cand.completed,
         )
     for i, (r, c, clob) in enumerate(zip(ref.outputs, cand.outputs, cand.clobbered, strict=False)):
@@ -130,21 +291,26 @@ def difftest(target: Target, reference: bytes, candidate: bytes, seed: int = 0) 
             return TestResult(
                 passed=False,
                 reason=f"did not preserve {', '.join(clob)}",
-                counterexample=cex(i, ret_value(c, target.ret)),
+                counterexample=cex(i, ret(c)),
                 inputs_tested=i,
             )
-        if ret_value(r, target.ret) != ret_value(c, target.ret):
-            ce = cex(i, ret_value(c, target.ret))
-            # Does it also fail with the upper bits cleared? If not, the bug is
-            # reading undefined upper register bits.
-            clean = [to_register(v, t, 0) for v, t in zip(typed[i], target.args, strict=True)]
-            rr, cc = _run(reference, [clean]), _run(candidate, [clean])
-            if rr.status == cc.status == "ok" and ret_value(rr.outputs[0], target.ret) == ret_value(
-                cc.outputs[0], target.ret
-            ):
-                ce.needs_upper_bits = True
-            return TestResult(passed=False, reason="output mismatch", counterexample=ce, inputs_tested=i)
-    return TestResult(passed=True, inputs_tested=len(typed))
+        diff = _memory_diff(target, lay, cases[i], mem(ref, i), mem(cand, i)) if cases else None
+        if ret(r) == ret(c) and diff is None:
+            continue
+        ce = cex(i, ret(c)) if diff is None else cex(i, diff[2], diff[1], diff[0])
+        # Does it also fail with the upper bits cleared? If not, the bug is
+        # reading undefined upper register bits.
+        clean, g, img = one(i)
+        rr, cc = _run(reference, [clean], g, img), _run(candidate, [clean], g, img)
+        if (
+            rr.status == cc.status == "ok"
+            and ret(rr.outputs[0]) == ret(cc.outputs[0])
+            and (not cases or rr.memory == cc.memory)
+        ):
+            ce.needs_upper_bits = True
+        reason = "output mismatch" if diff is None else "memory mismatch"
+        return TestResult(passed=False, reason=reason, counterexample=ce, inputs_tested=i)
+    return TestResult(passed=True, inputs_tested=len(shown))
 
 
 def bench_cpu() -> int | None:
@@ -176,12 +342,21 @@ def bench_inputs(target: Target, seed: int = 1, n: int = BENCH_INPUTS) -> list[l
     return out
 
 
+BENCH_MEMORY_INPUTS = 64
+
+
 def measure(code: bytes, target: Target, latency: bool = True, reps: int = 101, iters: int = 4096) -> Cycles:
     """TSC ticks per call (call overhead included), median and interquartile
-    range over `reps` samples, each averaging `iters` calls over `bench_inputs`."""
-    r = oqed_harness.bench(
-        code, bench_inputs(target), iters=iters, reps=reps, latency=latency, cpu=bench_cpu()
-    )
+    range over `reps` samples, each averaging `iters` calls over `bench_inputs`.
+    With buffer arguments: over fixed memory inputs, all in one arena image
+    (every buffer ends at its guard page, so each input's pointers are valid
+    in the first input's image)."""
+    if target.has_memory:
+        lay, cases = memory_inputs(target, n=BENCH_MEMORY_INPUTS, seed=1)
+        inputs, arena = [c.clean for c in cases], {"guard": lay.guard, "images": cases[0].image}
+    else:
+        inputs, arena = bench_inputs(target), {}
+    r = oqed_harness.bench(code, inputs, iters=iters, reps=reps, latency=latency, cpu=bench_cpu(), **arena)
     if r.status != "ok":
         raise RuntimeError(f"benchmark failed: {r.status}")
     q1, med, q3 = statistics.quantiles(r.samples, n=4)
