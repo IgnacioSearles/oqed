@@ -25,6 +25,7 @@ from dataclasses import dataclass, field
 
 import iced_x86 as iced
 
+from .isa import reachable
 from .toolchain import assemble, relocations
 
 _R = iced.Register
@@ -169,7 +170,7 @@ def _writes_whole(insn, reg) -> bool:
 def violations(body: str) -> list[str]:
     """ABI problems in a whole-function candidate, as readable messages."""
     code = assemble(body, relocations=True)
-    insns = list(iced.Decoder(64, code))
+    insns = reachable(code)  # constant data after the last instruction is not code
     w = _Walk(insns, {insn.ip: i for i, insn in enumerate(insns)})
     # Branches whose target is another symbol (tail calls) carry a relocation.
     refs = [off for off, _ in relocations(body)]
@@ -190,10 +191,10 @@ def violations(body: str) -> list[str]:
             for reg in sorted(out.modified & CALLEE_SAVED) if out.stack is not None else []:
                 w.report(insn, f"returns without restoring {_NAMES[reg]}, which the caller relies on")
         elif fc in (iced.FlowControl.NEXT, iced.FlowControl.CALL, iced.FlowControl.INDIRECT_CALL):
-            succ.append(i + 1)
+            succ.append(w.at.get(insn.next_ip, len(insns)))
         elif fc in (iced.FlowControl.CONDITIONAL_BRANCH, iced.FlowControl.UNCONDITIONAL_BRANCH):
             if fc == iced.FlowControl.CONDITIONAL_BRANCH:
-                succ.append(i + 1)
+                succ.append(w.at.get(insn.next_ip, len(insns)))
             if i in external:
                 _tail_call(w, insn, out)
             elif insn.near_branch_target in w.at:

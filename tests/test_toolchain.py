@@ -84,3 +84,13 @@ def test_constant_pools_follow_the_body_when_asked(tmp_path):
     assert body.startswith(plain) and "\t.long 1" in body
     assemble(body)
     assert mca(body, t).instructions == mca(plain, t).instructions
+
+
+# EVEX-encoded vmovdqa32 zmm0, zmm1: AVX-512 if it ever ran.
+EVEX_BYTES = "\t.byte 0x62, 0xf1, 0x7d, 0x48, 0x6f, 0xc1\n"
+
+
+def test_isa_check_skips_constant_data_after_the_code():
+    assert isa_violations(assemble("\tmov eax, edi\n\tret\n" + EVEX_BYTES), "x86-64-v3") == []
+    jumped_into = "\tjmp .Ld\n.Ld:\n" + EVEX_BYTES + "\tret\n"
+    assert isa_violations(assemble(jumped_into), "x86-64-v3")

@@ -75,3 +75,11 @@ def test_numeric_local_labels_become_named():
     assert "jz oqed_n0_%=" in tpl and "and eax, 1\\n" in tpl and "\toqed_n0_%=:\\n" in tpl
     r = inline.measure(body, load_target("parity_u32"), "clang", "x86-64-v3")
     assert r.dep_cand.median > 0
+
+
+def test_constant_data_moves_to_rodata_when_inlined():
+    body = "\tpopcnt eax, edi\n\tand eax, dword ptr [rip + .Lone]\n\tret\n\t.p2align 2\n.Lone:\n\t.long 1\n"
+    tpl = inline._template(body)
+    assert tpl.index(".pushsection .rodata") > tpl.index("and eax") and ".Lone_%=:" in tpl
+    r = inline.measure(body, load_target("parity_u32"), "clang", "x86-64-v3")
+    assert r.dep_cand.median > 0

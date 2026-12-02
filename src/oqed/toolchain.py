@@ -167,8 +167,9 @@ def extract_function(asm: str, name: str) -> str:
 
 
 _POOL_LABEL = re.compile(r"\.LCPI\d+_\d+|\.LC\d+")
-_DATA = re.compile(
-    r"\.(?:byte|short|value|word|long|int|quad|octa|zero|[248]byte|single|float|double|ascii|asciz|string)\b"
+DATA_DIRECTIVE = re.compile(
+    r"\.(?:byte|short|value|word|long|int|quad|octa|zero|[248]byte|single|float|double|ascii|asciz|string"
+    r"|p2align|balign|align)\b"
 )
 
 
@@ -188,11 +189,20 @@ def constant_pools(asm: str, body: str) -> str:
             taking = m.group(1) in wanted
             if taking:
                 out.append(line)
-        elif taking and _DATA.match(line):
+        elif taking and DATA_DIRECTIVE.match(line):
             out.append("\t" + " ".join(line.split(None, 1)))
         elif line:
             taking = False
     return "\t.p2align 6\n" + "\n".join(out) + "\n" if out else ""
+
+
+def data_start(lines: list[str]) -> int:
+    """Index of the constant data that ends a body (labels and data
+    directives after the last instruction), or len(lines) when there is none."""
+    code = (i for i, ln in enumerate(lines) if ln and not _LABEL.match(ln) and not ln.startswith("."))
+    last = max(code, default=-1)
+    tail = lines[last + 1 :]
+    return last + 1 if any(DATA_DIRECTIVE.match(ln) for ln in tail) else len(lines)
 
 
 def instruction_lines(body: str) -> list[str]:

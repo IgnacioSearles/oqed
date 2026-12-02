@@ -305,3 +305,15 @@ def test_a_candidate_llvm_mca_cannot_parse_is_still_benchmarked(tmp_path, monkey
     events = read_events(tmp_path / f"{run_id}.jsonl")
     (bench,) = [e for e in events if e.type == "candidate_benchmarked"]
     assert bench.mca_latency is None and any(e.type == "new_best" for e in events)
+
+
+def test_parse_reply_keeps_constant_data_after_the_code():
+    reply = (
+        "<asm>\n.p2align 4\nvmovdqu ymm0, [rip + .Lmask]\nvmovd eax, xmm0\nret\n"
+        ".p2align 5\n.Lmask:\n.long 1, 2  # two\n</asm>"
+    )
+    asm = prompt.parse_reply(reply, T.function)[1]
+    assert (
+        asm
+        == "\tvmovdqu ymm0, [rip + .Lmask]\n\tvmovd eax, xmm0\n\tret\n\t.p2align 5\n.Lmask:\n\t.long 1, 2\n"
+    )

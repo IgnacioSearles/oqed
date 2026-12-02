@@ -243,3 +243,14 @@ def test_restart_does_not_break_other_checks():
         assert v.check(rt, clang(rt.name), code(*ROUND_UP_GOOD)).status == "equivalent"
     finally:
         v.close()
+
+
+def test_reading_its_own_constant_is_proven():
+    body = "\tpopcnt eax, edi\n\tand eax, dword ptr [rip + .Lone]\n\tret\n\t.p2align 2\n.Lone:\n\t.long 1\n"
+    assert check_sync(load_target("parity_u32"), clang("parity_u32"), assemble(body)).status == "equivalent"
+
+
+def test_writing_its_own_constant_is_unsupported():
+    body = "\tmov dword ptr [rip + .Lone], 1\n\tpopcnt eax, edi\n\tand eax, 1\n\tret\n.Lone:\n\t.long 1\n"
+    r = check_sync(load_target("parity_u32"), clang("parity_u32"), assemble(body))
+    assert r.status == "unknown" and "own constants" in r.reason

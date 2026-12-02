@@ -10,6 +10,8 @@ input the System V ABI allows:
   so code that reads garbage registers is not equivalent.
 - Outputs that must match: rax at the return type's width, and the
   callee-saved registers and rsp must be restored.
+- Constant data after the last instruction is part of the code blob and
+  loaded with it, so rip-relative reads of it are concrete.
 
 Loops are unrolled by symbolic execution, a few iterations deeper each round
 (`BOUNDS`). When every path of the reference finishes within the bound (a loop
@@ -23,7 +25,8 @@ unknown.
 Results are `equivalent`, `bounded` (with the bound), `not_equivalent` (with a
 counterexample that has been replayed on the real CPU), or `unknown`. Anything
 outside what the model can soundly decide is `unknown`, never `equivalent`:
-memory accesses other than the stack, calls and indirect jumps, instructions
+memory accesses other than the stack and reads of the function's own
+constants, calls and indirect jumps, instructions
 with architecturally undefined results, path explosion, lifting failures and
 timeouts.
 
@@ -43,10 +46,11 @@ from concurrent.futures import TimeoutError as FutureTimeout
 from concurrent.futures.process import BrokenProcessPool
 from typing import Literal
 
-from iced_x86 import Decoder, FlowControl, Mnemonic, OpKind, Register
+from iced_x86 import FlowControl, InstructionInfoFactory, Mnemonic, OpAccess, Register
 from pydantic import BaseModel
 
 from . import harness
+from .isa import reachable
 from .targets import ARG_REGS, Target, bit_width, is_signed
 
 Status = Literal["equivalent", "bounded", "not_equivalent", "unknown"]
@@ -78,11 +82,18 @@ class VerifyResult(BaseModel):
     elapsed_ms: float = 0.0
 
 
+_READS = (OpAccess.READ, OpAccess.COND_READ)
+
+
 def unsupported(code: bytes) -> str | None:
     """Why `code` is outside what the verifier can soundly decide, or None."""
     end = len(code)
     succ: dict[int, list[int]] = {}
-    for insn in Decoder(64, code, ip=0):
+    info = InstructionInfoFactory()
+    insns = reachable(code)
+    if any(b.ip < a.next_ip for a, b in zip(insns, insns[1:], strict=False)):
+        return "branches into the middle of an instruction"
+    for insn in insns:
         if insn.mnemonic in _UNDEFINED_RESULT:
             return "uses bsf/bsr, whose result is undefined for zero input"
         flow = insn.flow_control
@@ -95,21 +106,20 @@ def unsupported(code: bytes) -> str | None:
                 return "branches outside the function"
             nxt.append(target)
         succ[insn.ip] = [t for t in nxt if t < end]
-        if insn.mnemonic != Mnemonic.LEA:
-            for op in range(insn.op_count):
-                if insn.op_kind(op) == OpKind.MEMORY and (
-                    insn.memory_base != Register.RSP or insn.memory_index != Register.NONE
-                ):
-                    return "accesses memory other than the stack"
-    if any(t not in succ for ts in succ.values() for t in ts):
-        return "branches into the middle of an instruction"
+        for mem in info.info(insn).used_memory():
+            if mem.base == Register.RSP and mem.index == Register.NONE:
+                continue
+            own = insn.is_ip_rel_memory_operand and 0 <= insn.ip_rel_memory_address < end
+            if own and mem.access in _READS:
+                continue  # the function's own constants, loaded with the code
+            return "accesses memory other than the stack and its own constants"
     return None
 
 
 def _graph(code: bytes) -> dict[int, list[int]]:
     """Instruction offset -> offsets it can continue to."""
     succ: dict[int, list[int]] = {}
-    for insn in Decoder(64, code, ip=0):
+    for insn in reachable(code):
         flow = insn.flow_control
         nxt = [] if flow in (FlowControl.UNCONDITIONAL_BRANCH, FlowControl.RETURN) else [insn.next_ip]
         if flow in (FlowControl.UNCONDITIONAL_BRANCH, FlowControl.CONDITIONAL_BRANCH):

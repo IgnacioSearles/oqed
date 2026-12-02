@@ -39,6 +39,7 @@ from pydantic import BaseModel
 
 from . import harness, verify
 from .events import Cycles
+from .isa import reachable
 from .targets import ARG_REGS, IntType, Target, bit_width, is_signed
 from .toolchain import (
     CFLAGS,
@@ -47,6 +48,7 @@ from .toolchain import (
     assemble,
     compile_to_asm,
     compiler_for,
+    data_start,
     extract_function,
     lang_flags,
     relocations,
@@ -89,14 +91,15 @@ def written_registers(code: bytes, memory: bool = False) -> set[str]:
     enclosing function may keep data in the red zone below `rsp`)."""
     factory = iced.InstructionInfoFactory()
     out: set[str] = set()
-    for insn in iced.Decoder(64, code):
+    for insn in reachable(code):
         if insn.mnemonic == iced.Mnemonic.RET:
             continue
         info = factory.info(insn)
         regs = [(iced.RegisterExt.full_register(r.register), r.access) for r in info.used_registers()]
         if any(full == iced.Register.RSP for full, _ in regs):
             raise NotInlinable(f"uses the stack pointer ({insn})")
-        if info.used_memory() and not memory:
+        # Reading its own constants (rip-relative) is fine: inlined, they live in .rodata.
+        if info.used_memory() and not memory and not insn.is_ip_rel_memory_operand:
             raise NotInlinable(f"accesses memory ({insn})")
         out |= {_REG_NAMES[full] for full, acc in regs if full != iced.Register.RIP and acc in _WRITES}
     return out
@@ -114,7 +117,7 @@ def needs_function(body: str, nargs: int = 0) -> bool:
     except NotInlinable:
         return True
     refs = {off for off, _ in relocations(body)}
-    for insn in iced.Decoder(64, assemble(body, relocations=True)):
+    for insn in reachable(assemble(body, relocations=True)):
         if insn.flow_control != iced.FlowControl.NEXT and any(insn.ip <= off < insn.next_ip for off in refs):
             return True
     return False
@@ -177,18 +180,23 @@ def naked_body(body: str, name: str, intel_build: bool = False) -> str:
 
 def _template(body: str) -> str:
     """The body as an asm template: comments dropped, labels made unique per
-    asm instance with `%=`, every `ret` turned into a jump to the end."""
+    asm instance with `%=`, every `ret` turned into a jump to the end, and
+    constant data moved to .rodata (inlined, nothing stops before it)."""
     lines = _lines(body)
     if any(c in ln for ln in lines for c in "{|}%"):
         raise NotInlinable("contains characters that are special in asm templates ({ | } %)")
     lines = _rename_labels(lines, lambda lb: f"{lb}_%=")
+    cut = data_start(lines)
+    lines, data = lines[:cut], lines[cut:]
+    if data:
+        data = [".pushsection .rodata", ".p2align 6", *data, ".popsection"]
     while lines and lines[-1] == "ret":
         lines.pop()
     end_used = any(ln == "ret" for ln in lines)
     lines = ["jmp .Loqed_end_%=" if ln == "ret" else ln for ln in lines]
     if end_used:
         lines.append(".Loqed_end_%=:")
-    return "".join(f"\t{ln}\\n" for ln in lines)
+    return "".join(f"\t{ln}\\n" for ln in [*lines, *data])
 
 
 # Builtin spellings, so generated code needs no headers (oqed-cc splices it

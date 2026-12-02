@@ -12,6 +12,7 @@ import re
 from dataclasses import dataclass
 
 from .targets import ARG_REGS, Target, bit_width, c_signature
+from .toolchain import DATA_DIRECTIVE, data_start
 
 SYSTEM = """You are an expert x86-64 performance engineer acting as a superoptimizer.
 You rewrite small, hot functions into faster assembly that is exactly equivalent
@@ -19,13 +20,18 @@ to the C source for every possible input.
 
 Rules for the code you write:
 - Intel syntax without `%` prefixes (GNU as `.intel_syntax noprefix`), function body only:
-  instructions and local labels like `1:` or `.Lskip:`. No directives, no function label.
+  instructions and local labels like `1:` or `.Lskip:`. No function label, and no directives
+  except for constant data.
+- Constant data (vector masks, lookup tables) goes after the final `ret`: an alignment, a
+  label and data directives (`.p2align 5`, `.Lmask:`, `.long 1, 2, 3, 4, 5, 6, 7, 8`), read
+  rip-relative (`vmovdqu ymm0, [rip + .Lmask]`). Never write to it.
 - System V AMD64 ABI. Integer arguments arrive in rdi, rsi, rdx, rcx; the result goes in rax.
 - For arguments narrower than 64 bits, only the low 32 bits of the register are defined
   (8/16-bit types are already sign/zero-extended to 32 bits). The upper 32 bits are garbage.
 - For results narrower than 64 bits, only the low bits of rax matching the return type matter.
 - Preserve rbx, rbp, r12-r15 and rsp. rax, rcx, rdx, rsi, rdi, r8-r11 are free scratch.
-- No memory accesses, no calls, no system instructions. End with `ret`.
+- No memory accesses except your own constant data (and, when the function takes pointers, the
+  buffers they point to: see the notes below). No calls, no system instructions. End with `ret`.
 - Every instruction must contribute to the result. Padding a known answer with unused
   instructions to make it look new wastes an attempt.
 - Allowed ISA: x86-64-v3 (up to AVX2, BMI1, BMI2, LZCNT, POPCNT, MOVBE, FMA, F16C).
@@ -223,11 +229,14 @@ def parse_reply(text: str, function: str) -> tuple[str, str]:
     lines = []
     for raw in m.group(1).replace("```", "").splitlines():
         line = re.split(r"\s(?:#|//|;)|^(?:#|//|;)", raw, maxsplit=1)[0].strip()
-        if not line or _DIRECTIVE.match(line):
+        if not line or (_DIRECTIVE.match(line) and not DATA_DIRECTIVE.match(line)):
             continue
         if line == f"{function}:":
             continue  # the model repeated the function label
         lines.append(line if line.endswith(":") else f"\t{line}")
+    # Directives survive only as constant data after the last instruction.
+    cut = data_start([ln.strip() for ln in lines])
+    lines = [ln for i, ln in enumerate(lines) if i >= cut or not _DIRECTIVE.match(ln.strip())]
     if not lines:
         raise ParseError("empty <asm> block")
     return explanation, "\n".join(lines) + "\n"

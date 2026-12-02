@@ -124,3 +124,19 @@ def test_reading_past_a_buffer_scores_zero(sum_u8):
     t, ref = sum_u8
     g = rl.grade(t, ref, reply(*SUM_LOOP, *SUM_BODY, "jbe .Lloop", ".Ldone:", "ret"))
     assert g.score == 0.0 and g.stage == "test" and "crashed" in g.feedback
+
+
+PARITY_WITH_CONSTANT = (
+    "popcnt eax, edi",
+    "and eax, dword ptr [rip + .Lone]",
+    "ret",
+    ".p2align 2",
+    ".Lone:",
+    ".long 1",
+)
+
+
+def test_reply_with_constant_data_is_graded(refs):
+    t, ref = refs("parity_u32")
+    g = rl.grade(t, ref, reply(*PARITY_WITH_CONSTANT))
+    assert g.stage == "ok" and g.speedup > 1 and ".Lone:" in g.asm
