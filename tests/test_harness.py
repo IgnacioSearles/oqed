@@ -1,3 +1,6 @@
+import itertools
+import random
+
 import pytest
 
 from oqed import harness
@@ -110,3 +113,11 @@ def test_edge_values_respect_type():
 def test_measure_reports_spread(round_up_ref):
     c = harness.measure(round_up_ref, ROUND_UP, reps=21, iters=500)
     assert c.median > 0 and c.spread >= 0
+
+
+def test_edge_combinations_are_sampled_without_building_them():
+    edges = [harness.edge_values(t) for t in ("u32", "i16", "u8")]
+    full = list(itertools.product(*edges))
+    picks = random.Random(5).sample(full, 50)
+    idx = random.Random(5).sample(range(len(full)), 50)
+    assert [harness._nth_combo(edges, i) for i in idx] == picks

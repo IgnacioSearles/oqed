@@ -10,6 +10,7 @@ Return values are compared only at the return type's width.
 from __future__ import annotations
 
 import itertools
+import math
 import os
 import random
 import statistics
@@ -58,13 +59,27 @@ def ret_value(rax: int, t: IntType) -> int:
     return _wrap(rax, t)
 
 
+def _nth_combo(edges: list[list[int]], i: int) -> tuple[int, ...]:
+    """Element `i` of itertools.product(*edges)."""
+    out = []
+    for vals in reversed(edges):
+        i, k = divmod(i, len(vals))
+        out.append(vals[k])
+    return tuple(reversed(out))
+
+
 def make_inputs(target: Target, n_random: int = 4000, seed: int = 0) -> list[tuple[int, ...]]:
     """Typed argument tuples: edge-case combinations plus random values."""
     rng = random.Random(seed)
     edges = [edge_values(t) for t in target.args]
-    combos = list(itertools.product(*edges))
-    if len(combos) > MAX_INPUTS - n_random:
-        combos = rng.sample(combos, MAX_INPUTS - n_random)
+    total = math.prod(map(len, edges))
+    if total <= MAX_INPUTS - n_random:
+        combos = list(itertools.product(*edges))
+    else:
+        # Index into the product without building it (four 32-bit arguments
+        # have ~10^8 combinations); sampling a range draws the same indices
+        # as sampling the list would.
+        combos = [_nth_combo(edges, i) for i in rng.sample(range(total), MAX_INPUTS - n_random)]
     rand = [tuple(_wrap(rng.getrandbits(bit_width(t)), t) for t in target.args) for _ in range(n_random)]
     return combos + rand
 
