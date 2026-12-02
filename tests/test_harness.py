@@ -121,3 +121,26 @@ def test_edge_combinations_are_sampled_without_building_them():
     picks = random.Random(5).sample(full, 50)
     idx = random.Random(5).sample(range(len(full)), 50)
     assert [harness._nth_combo(edges, i) for i in idx] == picks
+
+
+BRANCHY = "test edi, edi\njs .Lneg\nmov eax, edi\nret\n.Lneg:\nxor eax, eax  # clamp\nret\n"
+
+
+def test_chain_kernel_inlines_copies_with_their_own_labels():
+    k = harness.chain_kernel(BRANCHY, nargs=1, copies=3)
+    assert k.count(".Lneg_oqed") == 6 and ".Lneg:" not in k  # each copy's label, defined and jumped to
+    assert k.count("ret") == 1 and k.count("jmp .Loqed_chain_") == 6  # only the kernel itself returns
+    assert assemble(k)
+
+
+def test_chain_kernel_refuses_stack_arguments():
+    with pytest.raises(ValueError):
+        harness.chain_kernel("mov eax, edi\nret\n", nargs=7)
+
+
+def test_chained_timing_sees_latency_per_call_timing_hides():
+    one = "mov eax, edi\nimul eax, eax\nret\n"
+    two = "mov eax, edi\nimul eax, eax\nimul eax, eax\nret\n"
+    # 3 cycles of imul against 6, plus the chain's and+add: about 1.6x; per call both sit on its overhead.
+    assert harness.chained_speedup(two, one, ROUND_UP) > 1.3
+    assert harness.chained_speedup(BRANCHY, BRANCHY, ROUND_UP) == 1.0

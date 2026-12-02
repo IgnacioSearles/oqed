@@ -13,13 +13,15 @@ import itertools
 import math
 import os
 import random
+import re
 import statistics
 
 import oqed_harness
 from pydantic import BaseModel
 
 from .events import Cycles
-from .targets import Buffer, IntType, Target, bit_width, buffer, is_signed
+from .targets import ARG_REGS, Buffer, IntType, Target, bit_width, buffer, is_signed
+from .toolchain import assemble
 
 MAX_INPUTS = 60_000
 _MASK64 = (1 << 64) - 1
@@ -425,6 +427,70 @@ def speedup(reference: bytes, candidate: bytes, target: Target, rounds: int = 7,
         cand = measure(candidate, target, reps=reps).median
         ratios.append(base / cand)
     return statistics.median(ratios)
+
+
+# Copies of a body per timed call in `chain_kernel`: enough that the call's own overhead (5-7 ticks, more than
+# a short function's whole latency) is a small share of each copy's time.
+CHAIN_COPIES = 16
+_LABEL_DEF = re.compile(r"^\s*([A-Za-z_.$][\w.$]*)\s*:")
+_RET = re.compile(r"^(?:rep[ez]?\s+)?ret[qnw]?(?:\s+\w+)?$", re.IGNORECASE)
+# The kernel's frame: a slot per argument register, sized so each copy starts with rsp 8 mod 16,
+# as it would after a call.
+_FRAME = 8 * len(ARG_REGS)
+
+
+def _copy(body: str, labels: re.Pattern | None, k: int, end: str) -> list[str]:
+    """`body` with its labels suffixed by `k` and each `ret` a jump to `end`."""
+    out = []
+    for line in body.splitlines():
+        if labels:
+            line = labels.sub(lambda m: f"{m.group(1)}_oqed{k}", line)
+        label = _LABEL_DEF.match(line)
+        head, rest = (line[: label.end()], line[label.end() :]) if label else ("", line)
+        code = rest.split("#", 1)[0]
+        stmts = [f"jmp {end}" if _RET.match(s.strip()) else s for s in code.split(";")]
+        out.append(head + ";".join(stmts))
+    return out
+
+
+def chain_kernel(body: str, nargs: int, copies: int = CHAIN_COPIES) -> str:
+    """A body running `copies` copies of `body` back to back, each `ret` a jump to the next copy, and
+    each copy's arguments the caller's plus the previous copy's result ANDed to zero. That chains each
+    copy on the one before through all its arguments, so a copy takes the body's latency from inputs to
+    result, as it would inside a caller, with no call and return around it. Register arguments only."""
+    if nargs > len(ARG_REGS):
+        raise ValueError(f"{nargs} arguments: the stack-passed ones would move under the kernel's frame")
+    names = {m.group(1) for line in body.splitlines() if (m := _LABEL_DEF.match(line))}
+    alternatives = "|".join(map(re.escape, sorted(names, key=len, reverse=True)))
+    labels = re.compile(rf"(?<![\w.$])({alternatives})(?![\w.$])") if names else None
+    regs = ARG_REGS[:nargs]
+    out = [f"sub rsp, {_FRAME}", *(f"mov [rsp + {8 * i}], {r}" for i, r in enumerate(regs)), "xor eax, eax"]
+    for k in range(copies):
+        end = f".Loqed_chain_{k}"
+        out.append("and rax, 0")
+        out += [f"mov {r}, [rsp + {8 * i}]\nadd {r}, rax" for i, r in enumerate(regs)]
+        out += _copy(body, labels, k, end)
+        out.append(f"{end}:")
+    out += [f"add rsp, {_FRAME}", "ret"]
+    return "\n".join(out) + "\n"
+
+
+def chained_speedup(
+    reference_asm: str, candidate_asm: str, target: Target, rounds: int = 7, reps: int = 31
+) -> float:
+    """`speedup` over the two bodies' `chain_kernel`s: their latencies, timed on this CPU, for functions
+    too short for per-call timing to tell apart (both sit on the call's own overhead). Identical bodies
+    are exactly 1.0."""
+    if reference_asm == candidate_asm:
+        return 1.0
+    n = len(target.args)
+    return speedup(
+        assemble(chain_kernel(reference_asm, n)),
+        assemble(chain_kernel(candidate_asm, n)),
+        target,
+        rounds,
+        reps,
+    )
 
 
 def measure(code: bytes, target: Target, latency: bool = True, reps: int = 101, iters: int = 4096) -> Cycles:
