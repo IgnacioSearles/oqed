@@ -1,0 +1,126 @@
+"""The reward for reinforcement learning: one model reply graded against
+clang -O3, fast enough to run on every rollout.
+
+The grade goes through the search's own checks (parse, assemble, ISA,
+differential test) and then estimates speed. Wrong code scores 0; correct
+code earns `CORRECT_CREDIT` plus a share of the rest that grows with the log
+of its speedup, full at `SPEEDUP_CAP`. The SMT proof and inlined timing are
+left to evaluation: they are too slow for a reward.
+
+Speed comes from llvm-mca when neither the reference nor the candidate has a
+loop. llvm-mca reads a block as straight-line code and never follows a
+branch, so a loop costs it one iteration; a candidate that trades an
+instruction for a loop would look fast. Code with a loop is timed in the
+harness instead, against the reference timed in the same call.
+
+`feedback` says what went wrong in the words the search uses in its
+prompts, so a multi-turn environment can hand it back to the model.
+"""
+
+from __future__ import annotations
+
+import math
+from typing import Literal
+
+from pydantic import BaseModel
+
+from . import fixup, harness
+from .baseline import compute as compute_baseline
+from .isa import forbidden_instructions, isa_violations
+from .prompt import ParseError, parse_reply
+from .search import _describe_failure, _fix
+from .targets import Target
+from .toolchain import DEFAULT_MARCH, DEFAULT_MCPU, ToolError, assemble, mca
+from .verify import loop_heads
+
+CORRECT_CREDIT = 0.1  # what correct code earns at any speed
+SPEEDUP_CAP = 4.0  # the speedup that earns full reward
+
+Stage = Literal["parse", "assemble", "isa", "test", "benchmark", "ok"]
+
+
+class Reference(BaseModel):
+    """clang -O3 for one target, computed once and stored with the problem."""
+
+    asm: str
+    mca_latency: float  # 0.0 when llvm-mca could not read the listing
+
+
+class Grade(BaseModel):
+    score: float  # in [0, 1]
+    stage: Stage  # where it failed, or "ok"
+    feedback: str
+    speedup: float | None = None  # over clang -O3, for correct code
+    speed_source: Literal["mca", "measured"] | None = None
+    asm: str | None = None  # the parsed (and assembler-fixed) body
+
+
+def reference(target: Target, march: str = DEFAULT_MARCH, mcpu: str = DEFAULT_MCPU) -> Reference:
+    base = compute_baseline(target, "clang", march, mcpu)
+    return Reference(asm=base.asm, mca_latency=base.mca.latency)
+
+
+def score(speedup: float) -> float:
+    gain = min(max(math.log(speedup) / math.log(SPEEDUP_CAP), 0.0), 1.0)
+    return round(CORRECT_CREDIT + (1 - CORRECT_CREDIT) * gain, 4)
+
+
+def grade(
+    target: Target, ref: Reference, reply: str, march: str = DEFAULT_MARCH, mcpu: str = DEFAULT_MCPU
+) -> Grade:
+    """Grade one model reply. Raises when the reference itself fails in the
+    harness: that is a bad problem, not a bad answer."""
+    try:
+        _, asm = parse_reply(reply, target.function)
+    except ParseError as e:
+        return Grade(score=0.0, stage="parse", feedback=f"parse: {e}")
+    asm, _ = _fix(asm, relocations=False)
+
+    def fail(stage: Stage, feedback: str) -> Grade:
+        return Grade(score=0.0, stage=stage, feedback=feedback, asm=asm)
+
+    try:
+        code = assemble(asm)
+    except ToolError as e:
+        errs = fixup.errors(asm)
+        detail = "; ".join(x.describe() for x in errs[:4]) or str(e).splitlines()[-1].split("Error: ")[-1]
+        return fail("assemble", f"assemble: {detail}")
+    if bad := forbidden_instructions(code) or isa_violations(code, march):
+        return fail("isa", "isa: not allowed: " + ", ".join(bad))
+
+    ref_code = assemble(ref.asm)
+    res = harness.difftest(target, ref_code, code)
+    if not res.passed:
+        return fail("test", _describe_failure("test", res.reason, res.counterexample))
+
+    if not loop_heads(code) and not loop_heads(ref_code) and ref.mca_latency > 0:
+        try:
+            est = mca(asm, target, mcpu)
+        except ToolError:
+            est = None  # llvm-mca can't read some asm gas takes; time it instead
+        if est is not None and est.latency > 0:
+            speedup = round(ref.mca_latency / est.latency, 3)
+            return Grade(
+                score=score(speedup),
+                stage="ok",
+                feedback=f"correct; llvm-mca latency {est.latency} vs clang -O3 {ref.mca_latency} "
+                f"({speedup}x)",
+                speedup=speedup,
+                speed_source="mca",
+                asm=asm,
+            )
+    try:
+        cand = harness.measure(code, target)
+        base = harness.measure(ref_code, target)
+    except RuntimeError as e:
+        return fail("benchmark", f"benchmark: {e}")
+    speedup = round(base.median / cand.median, 3)
+    return Grade(
+        score=score(speedup),
+        stage="ok",
+        feedback=f"correct; measured {cand.median:.2f} vs clang -O3 {base.median:.2f} ticks/call "
+        f"({speedup}x)",
+        speedup=speedup,
+        speed_source="measured",
+        asm=asm,
+    )
