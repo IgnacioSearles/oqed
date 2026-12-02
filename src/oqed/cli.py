@@ -237,6 +237,45 @@ def generate_cmd(
     typer.echo(f"{len(found)} problems in {out}")
 
 
+@app.command("eval")
+def eval_cmd(
+    problems_file: Path = typer.Argument(..., help="problem set (JSON lines)"),
+    model: str = typer.Option("gpt-oss-20b", help="a named model, or the model id at --base-url"),
+    base_url: str = typer.Option(
+        None, help="OpenAI-compatible endpoint (e.g. vLLM serving the trained model)"
+    ),
+    key_env: str = typer.Option("OPENAI_API_KEY", help="environment variable with the endpoint's key"),
+    split: str = typer.Option("eval", help="train, eval, or all"),
+    limit: int = typer.Option(0, help="first N problems only (0: all)"),
+    samples: int = typer.Option(1, help="replies per problem"),
+    effort: str = typer.Option(None, help="reasoning effort, if the model takes one"),
+    prove: bool = typer.Option(False, help="run the SMT prover on every reply that beats -O3"),
+    workers: int = typer.Option(8, help="parallel graders"),
+    out: Path = typer.Option(None, help="graded samples (default: runs/eval-<model>-<split>.jsonl)"),
+):
+    """Sample a model on a problem set and grade every reply with the RL reward."""
+    import json
+
+    from . import evaluate, problems, providers
+
+    probs = [p for p in problems.read(problems_file) if split == "all" or p.split == split]
+    probs = probs[:limit] if limit else probs
+    prov = providers.endpoint(model, base_url, key_env) if base_url else providers.get_provider(model)
+    out = out or Path("runs") / f"eval-{model.replace('/', '_')}-{split}.jsonl"
+    out.parent.mkdir(parents=True, exist_ok=True)
+    with out.open("w") as f:
+
+        def log(s: evaluate.Sample) -> None:
+            f.write(s.model_dump_json() + "\n")
+            f.flush()
+
+        result = evaluate.run(prov, probs, samples, effort, workers, prove, on_sample=log)
+    summary = evaluate.summary(result)
+    out.with_suffix(".summary.json").write_text(json.dumps(summary, indent=2) + "\n")
+    typer.echo(json.dumps(summary["all"], indent=2))
+    typer.echo(f"samples in {out}")
+
+
 @app.command("inline-bench")
 def inline_bench(
     run: str = typer.Argument(..., help="run id or path to runs/<id>.jsonl"),

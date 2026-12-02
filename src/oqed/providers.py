@@ -35,6 +35,7 @@ class ModelSpec:
 
 META_URL = "https://api.meta.ai/v1"
 BASETEN_URL = "https://inference.baseten.co/v1"
+HF_ROUTER_URL = "https://router.huggingface.co/v1"
 
 MODELS: dict[str, ModelSpec] = {
     s.name: s
@@ -58,6 +59,9 @@ MODELS: dict[str, ModelSpec] = {
             16,
             (1.25, 4.25),
         ),
+        # Base models for the RL baseline, through Hugging Face's router (billed to the HF account).
+        ModelSpec("gpt-oss-20b", "openai/gpt-oss-20b", HF_ROUTER_URL, "HF_TOKEN", True, 16),
+        ModelSpec("gpt-oss-120b", "openai/gpt-oss-120b", HF_ROUTER_URL, "HF_TOKEN", True, 16),
     ]
 }
 
@@ -170,6 +174,11 @@ class MockProvider:
 
     def worst_cost(self, messages: list[dict]) -> float:
         return self.cost if self.worst is None else self.worst
+
+
+def endpoint(model: str, base_url: str, key_env: str = "OPENAI_API_KEY", concurrency: int = 16) -> Provider:
+    """Any OpenAI-compatible endpoint, such as a trained model served by vLLM."""
+    return Provider(ModelSpec(model, model, base_url, key_env, True, concurrency))
 
 
 def get_provider(name: str) -> Provider:
