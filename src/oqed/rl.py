@@ -4,16 +4,16 @@ clang -O3, fast enough to run on every rollout.
 The grade goes through the search's own checks (parse, assemble, ISA,
 differential test) and then estimates speed. Wrong code scores 0; correct
 code earns `CORRECT_CREDIT` plus a share of the rest that grows with the log
-of its speedup, full at `SPEEDUP_CAP`. The SMT proof and inlined timing are
-left to evaluation: they are too slow for a reward.
+of its speedup, full at `SPEEDUP_CAP`. The SMT proof is left to evaluation:
+it is too slow for a reward.
 
-Speed comes from llvm-mca when neither the reference nor the candidate has a
-loop. llvm-mca reads a block as straight-line code and never follows a
-branch, so a loop costs it one iteration; a candidate that trades an
-instruction for a loop would look fast. Code with a loop, and any function
-that takes a buffer, is timed in the harness instead, alternating with the
-reference, and a measured speedup within `MEASURED_NOISE` of 1 is a tie:
-timing noise must never pay.
+Speed is timed on this CPU, alternating with the reference. A function of
+register arguments runs as a chain of inlined copies (`harness.chain_kernel`),
+which times its latency; timed per call, it would sit on the call's own
+overhead with clang's code. A function over buffers is timed per call over
+memory inputs. A speedup within `MEASURED_NOISE` of 1 is a tie: timing noise
+must never pay. llvm-mca only describes the reference in the prompt: its
+estimates rewarded code that is slower on the CPU.
 
 `feedback` says what went wrong in the words the search uses in its
 prompts, so a multi-turn environment can hand it back to the model.
@@ -66,8 +66,8 @@ def reference(target: Target, march: str = DEFAULT_MARCH, mcpu: str = DEFAULT_MC
 
 
 SPEED_NOTE = (
-    "Speed: for straight-line code on both sides, llvm-mca latency on this CPU against the clang "
-    "output; when either has a loop, or the function takes a buffer, measured time per call. Wrong "
+    "Speed: measured on this CPU against the clang output, as latency from the arguments to the "
+    "result (as time per call when the function takes a buffer); within 10% counts as a tie. Wrong "
     "code scores nothing, so correctness comes first."
 )
 
