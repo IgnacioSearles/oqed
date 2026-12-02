@@ -15,7 +15,7 @@ from typing import Literal
 from elftools.elf.elffile import ELFFile
 from pydantic import BaseModel
 
-from .targets import ARG_REGS, Target, bit_width
+from .targets import ARG_REGS, Target, bit_width, buffer
 
 Compiler = Literal["clang", "gcc"]
 
@@ -77,8 +77,12 @@ def compiler_for(target: Target, compiler: str) -> str:
     return cxx_driver(compiler) if target.lang == "c++" else compiler
 
 
-def compile_to_asm(target: Target, compiler: Compiler, march: str = DEFAULT_MARCH) -> str:
-    """Compile the target and return just its function body."""
+def compile_to_asm(
+    target: Target, compiler: Compiler, march: str = DEFAULT_MARCH, constants: bool = False
+) -> str:
+    """Compile the target and return just its function body. With
+    `constants`, the constant pools it reads (vector masks, splats) follow
+    it, after the last instruction (see `constant_pools`)."""
     cmd = [compiler_for(target, compiler), *CFLAGS, *lang_flags(target), f"-march={march}"]
     out = _run([*cmd, "-S", "-o", "-", str(target.c_file)])
     try:
@@ -90,6 +94,8 @@ def compile_to_asm(target: Target, compiler: Compiler, march: str = DEFAULT_MARC
         if alt == target.sym:
             raise
         body = extract_function(out, alt)
+    if constants:
+        body += constant_pools(out, body)
     return gcc_addresses(body) if compiler == "gcc" else body
 
 
@@ -160,8 +166,41 @@ def extract_function(asm: str, name: str) -> str:
     return "\n".join(body) + "\n"
 
 
+_POOL_LABEL = re.compile(r"\.LCPI\d+_\d+|\.LC\d+")
+_DATA = re.compile(
+    r"\.(?:byte|short|value|word|long|int|quad|octa|zero|[248]byte|single|float|double|ascii|asciz|string)\b"
+)
+
+
+def constant_pools(asm: str, body: str) -> str:
+    """The constant-pool data `body` reads (`.LCPI0_0` from clang, `.LC0`
+    from gcc), copied out of the compiler's `-S` output, to append after the
+    body. In the same section as the code, the assembler resolves the
+    rip-relative references itself: no relocations, so the function runs
+    alone in the harness. Only for code that is called, never inlined: the
+    data sits after the last instruction."""
+    wanted = set(_POOL_LABEL.findall(body))
+    out: list[str] = []
+    taking = False
+    for raw in asm.splitlines():
+        line = raw.split("#")[0].strip()
+        if m := _LABEL.match(line):
+            taking = m.group(1) in wanted
+            if taking:
+                out.append(line)
+        elif taking and _DATA.match(line):
+            out.append("\t" + " ".join(line.split(None, 1)))
+        elif line:
+            taking = False
+    return "\t.p2align 6\n" + "\n".join(out) + "\n" if out else ""
+
+
 def instruction_lines(body: str) -> list[str]:
-    return [ln.strip() for ln in body.splitlines() if ln.strip() and not _LABEL.match(ln.strip())]
+    return [
+        ln.strip()
+        for ln in body.splitlines()
+        if ln.strip() and not _LABEL.match(ln.strip()) and not ln.strip().startswith(".")
+    ]
 
 
 def wrap_function(body: str, name: str) -> str:
@@ -227,17 +266,24 @@ def _reg_alias(reg64: str, width: int) -> str:
 def _mca_input(body: str) -> str:
     # llvm-mca treats the block as a straight-line loop body (branches are not
     # followed), so drop the `ret` but keep labels so branch targets resolve.
-    lines = [ln.strip() for ln in body.splitlines() if ln.strip() and ln.strip() != "ret"]
+    # Constant-pool data (see `constant_pools`) is not code: keep only its labels.
+    stripped = (ln.strip() for ln in body.splitlines())
+    lines = [ln for ln in stripped if ln and ln != "ret" and (_LABEL.match(ln) or not ln.startswith("."))]
     return ".intel_syntax noprefix\n" + "\n".join(lines) + "\n"
 
 
 def mca(body: str, target: Target, mcpu: str = DEFAULT_MCPU, iterations: int = 200) -> McaReport:
     base = _mca_input(body)
     tput = _run(["llvm-mca", f"-mcpu={mcpu}", f"-iterations={iterations}", "-bottleneck-analysis"], base)
-    # Latency: feed the return value back into the first argument so iterations chain.
-    w = 64 if bit_width(target.args[0]) == 64 or bit_width(target.ret) == 64 else 32
-    feedback = f"mov {_reg_alias(ARG_REGS[0], w)}, {_reg_alias('rax', w)}\n"
-    lat = _run(["llvm-mca", f"-mcpu={mcpu}", f"-iterations={iterations}"], base + feedback)
+    # Latency: feed the return value back into the first argument so iterations
+    # chain. A pointer argument or a void return has no such chain: latency is
+    # then the throughput estimate.
+    chained = target.ret != "void" and buffer(target.args[0]) is None
+    lat = tput
+    if chained:
+        w = 64 if bit_width(target.args[0]) == 64 or bit_width(target.ret) == 64 else 32
+        feedback = f"mov {_reg_alias(ARG_REGS[0], w)}, {_reg_alias('rax', w)}\n"
+        lat = _run(["llvm-mca", f"-mcpu={mcpu}", f"-iterations={iterations}"], base + feedback)
 
     def field(text: str, key: str) -> float:
         m = re.search(rf"^{key}:\s+([\d.]+)", text, re.M)
