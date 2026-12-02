@@ -148,6 +148,47 @@ class MemoryCase(BaseModel):
     image: bytes
 
 
+def memory_case(
+    target: Target,
+    lay: _Layout,
+    typed: list[int],
+    contents: dict[int, bytes],
+    junk: list[int],
+    rng: random.Random,
+) -> MemoryCase:
+    """One input from given values: `typed` holds the integer arguments (any
+    value at a buffer's position), `contents` each buffer's bytes (exactly its
+    length), `junk` the undefined upper bits per argument. The bytes ahead of
+    each buffer come from `rng`."""
+    image = bytearray(lay.size)
+    regs, clean, shown, counts = [], [], [], {}
+    for i, t in enumerate(target.args):
+        if (b := buffer(t)) is None:
+            regs.append(to_register(typed[i], t, junk[i]))
+            clean.append(to_register(typed[i], t, 0))
+            shown.append(typed[i])
+            continue
+        count = b.count if b.count is not None else typed[b.count_arg]
+        nbytes = count * b.elem_bytes
+        end = lay.end[i]
+        start = end - nbytes
+        # Random bytes from the start of this buffer's data pages up to the buffer.
+        first = max((e for j, e in lay.end.items() if j < i), default=-PAGE) + PAGE
+        image[first:start] = rng.randbytes(start - first)
+        image[start:end] = contents[i]
+        addr = oqed_harness.ARENA_BASE + start
+        regs.append(addr)
+        clean.append(addr)
+        counts[i] = count
+        elems = [
+            _wrap(int.from_bytes(image[start + j : start + j + b.elem_bytes], "little"), b.elem)
+            for j in range(0, min(nbytes, 8 * b.elem_bytes), b.elem_bytes)
+        ]
+        more = " ..." if count > 8 else ""
+        shown.append(f"{b.elem}[{count}]: " + " ".join(map(str, elems)) + more if count else f"{b.elem}[0]")
+    return MemoryCase(shown=tuple(shown), counts=counts, regs=regs, clean=clean, image=bytes(image))
+
+
 def memory_inputs(target: Target, n: int = MEM_INPUTS, seed: int = 0) -> tuple[_Layout, list[MemoryCase]]:
     """Inputs for a target with buffer arguments: lengths cover the edges
     (0, 1, around powers of two) and random values up to MAX_ELEMS."""
@@ -159,7 +200,7 @@ def memory_inputs(target: Target, n: int = MEM_INPUTS, seed: int = 0) -> tuple[_
         typed: list[int] = []
         for i, t in enumerate(target.args):
             if buffer(t):
-                typed.append(0)  # filled in below
+                typed.append(0)  # not an integer
             elif i in sizes:
                 hi = _length_limit(target, i)
                 edges = [e for e in LENGTH_EDGES if e <= hi]
@@ -168,38 +209,13 @@ def memory_inputs(target: Target, n: int = MEM_INPUTS, seed: int = 0) -> tuple[_
                 typed.append(rng.choice(edge_values(t)))
             else:
                 typed.append(_wrap(rng.getrandbits(bit_width(t)), t))
-        image = bytearray(lay.size)
-        regs, clean, shown, counts = [], [], [], {}
+        contents, junk = {}, []
         for i, t in enumerate(target.args):
-            if (b := buffer(t)) is None:
-                junk = rng.getrandbits(32)
-                regs.append(to_register(typed[i], t, junk))
-                clean.append(to_register(typed[i], t, 0))
-                shown.append(typed[i])
-                continue
-            count = b.count if b.count is not None else typed[b.count_arg]
-            nbytes = count * b.elem_bytes
-            end = lay.end[i]
-            start = end - nbytes
-            # Random bytes from the start of this buffer's data pages up to the buffer.
-            first = max((e for j, e in lay.end.items() if j < i), default=-PAGE) + PAGE
-            image[first:start] = rng.randbytes(start - first)
-            image[start:end] = _fill(rng, nbytes, b.elem_bytes)
-            addr = oqed_harness.ARENA_BASE + start
-            regs.append(addr)
-            clean.append(addr)
-            counts[i] = count
-            elems = [
-                _wrap(int.from_bytes(image[start + j : start + j + b.elem_bytes], "little"), b.elem)
-                for j in range(0, min(nbytes, 8 * b.elem_bytes), b.elem_bytes)
-            ]
-            more = " ..." if count > 8 else ""
-            shown.append(
-                f"{b.elem}[{count}]: " + " ".join(map(str, elems)) + more if count else f"{b.elem}[0]"
-            )
-        cases.append(
-            MemoryCase(shown=tuple(shown), counts=counts, regs=regs, clean=clean, image=bytes(image))
-        )
+            junk.append(rng.getrandbits(32))
+            if b := buffer(t):
+                count = b.count if b.count is not None else typed[b.count_arg]
+                contents[i] = _fill(rng, count * b.elem_bytes, b.elem_bytes)
+        cases.append(memory_case(target, lay, typed, contents, junk, rng))
     return lay, cases
 
 
