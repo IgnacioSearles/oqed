@@ -64,6 +64,7 @@ PERMISSIVE = {
 EVAL_SHARE = 10  # one repository in this many goes to eval
 MIN_INSTRUCTIONS = 4  # clang code shorter than this leaves nothing to win
 LENGTH_NAME = re.compile(r"(?i)^(n|len|length|size|sz|count|cnt|num|nelem|nelems|nmemb|nitems|width|w)$")
+FIELDS = ("path", "fname", "func_def", "real_deps", "ref")  # what the import reads of a row
 _DROPPED_SPECIFIERS = re.compile(r"\b(static|inline|__inline__|__inline|extern)\b")
 
 
@@ -82,7 +83,8 @@ def rows(paths: Iterable[Path]) -> Iterator[dict]:
             with lines:
                 for line in lines:
                     if line.strip():
-                        yield json.loads(line)["text"]
+                        text = json.loads(line)["text"]
+                        yield {k: text.get(k) for k in FIELDS}
 
 
 def repo(row: dict) -> str:
