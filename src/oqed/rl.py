@@ -27,7 +27,7 @@ from pydantic import BaseModel
 
 from . import fixup, harness
 from .isa import forbidden_instructions, isa_violations
-from .prompt import ParseError, parse_reply
+from .prompt import SYSTEM, BaselineInfo, ParseError, parse_reply, target_context
 from .search import _describe_failure, _fix
 from .targets import Target
 from .toolchain import DEFAULT_MARCH, DEFAULT_MCPU, ToolError, assemble, compile_to_asm, mca
@@ -62,6 +62,25 @@ def reference(target: Target, march: str = DEFAULT_MARCH, mcpu: str = DEFAULT_MC
     except ToolError:
         latency = 0.0
     return Reference(asm=asm, mca_latency=latency)
+
+
+SPEED_NOTE = (
+    "Speed: for straight-line code on both sides, llvm-mca latency on this CPU against the clang "
+    "output; when either has a loop, or the function takes a buffer, measured time per call. Wrong "
+    "code scores nothing, so correctness comes first."
+)
+
+
+def messages(target: Target, ref: Reference) -> list[dict]:
+    """The one-shot prompt for a problem: the C, the clang -O3 code to beat,
+    and (for buffers) the memory contract. Training and evaluation use it."""
+    base = BaselineInfo(compiler="clang", asm=ref.asm, mca_latency=ref.mca_latency, mca_rthroughput=0.0,
+                        measured_latency=None)  # fmt: skip
+    context = target_context(target, [base], "", SPEED_NOTE)
+    return [
+        {"role": "system", "content": SYSTEM},
+        {"role": "user", "content": f"{context}\n\nWrite a faster equivalent of the compiler output."},
+    ]
 
 
 def score(speedup: float) -> float:

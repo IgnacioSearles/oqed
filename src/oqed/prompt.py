@@ -137,11 +137,13 @@ def target_context(
         parts.append(CPP_NOTE.format(qualified=target.qualified or target.function, symbol=target.sym))
     for b in baselines:
         m = f", measured {b.measured_latency:.2f} TSC ticks" if b.measured_latency else ""
+        tp = f", throughput {b.mca_rthroughput} cycles" if b.mca_rthroughput else ""
         parts.append(
-            f"{b.compiler} -O3 -march=x86-64-v3 output (llvm-mca: latency {b.mca_latency}, "
-            f"throughput {b.mca_rthroughput} cycles{m}):\n```asm\n{b.asm.rstrip()}\n```"
+            f"{b.compiler} -O3 -march=x86-64-v3 output (llvm-mca: latency {b.mca_latency}"
+            f"{tp}{m}):\n```asm\n{b.asm.rstrip()}\n```"
         )
-    parts.append(f"llvm-mca report for the clang output:\n```\n{mca_report.strip()}\n```")
+    if mca_report:
+        parts.append(f"llvm-mca report for the clang output:\n```\n{mca_report.strip()}\n```")
     if target.has_memory:
         parts.append(MEMORY_NOTE)
     if latency_note:

@@ -6,6 +6,7 @@ from test_harness_memory import SUM_BODY, SUM_LOOP, write_target
 from test_verify import ROUND_UP_GOOD, WRONG
 
 from oqed import rl
+from oqed.prompt import MEMORY_NOTE
 from oqed.targets import load_target
 
 
@@ -140,3 +141,13 @@ def test_reply_with_constant_data_is_graded(refs):
     t, ref = refs("parity_u32")
     g = rl.grade(t, ref, reply(*PARITY_WITH_CONSTANT))
     assert g.stage == "ok" and g.speedup > 1 and ".Lone:" in g.asm
+
+
+def test_prompt_shows_the_code_to_beat_and_the_memory_contract(tmp_path):
+    t = load_target("clamp_u8")
+    ref = rl.reference(t)
+    text = rl.messages(t, ref)[1]["content"]
+    assert ref.asm.strip() in text and "throughput" not in text and "llvm-mca report" not in text
+    assert MEMORY_NOTE not in text
+    m = write_target(tmp_path, "sum_u8")
+    assert MEMORY_NOTE in rl.messages(m, rl.reference(m))[1]["content"]
