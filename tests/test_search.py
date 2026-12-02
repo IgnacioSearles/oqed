@@ -1,6 +1,8 @@
 import asyncio
 from collections import Counter
 
+from test_harness_memory import write_target
+
 from oqed import prompt
 from oqed.events import read_events
 from oqed.providers import MockProvider
@@ -317,3 +319,11 @@ def test_parse_reply_keeps_constant_data_after_the_code():
         asm
         == "\tvmovdqu ymm0, [rip + .Lmask]\n\tvmovd eax, xmm0\n\tret\n\t.p2align 5\n.Lmask:\n\t.long 1, 2\n"
     )
+
+
+def test_buffer_targets_get_pointer_notes_and_the_memory_contract(tmp_path):
+    t = write_target(tmp_path, "add1_u32")
+    ctx = prompt.target_context(t, [], "")
+    assert "a: pointer to b elements of u32 (b * 4 bytes) in rdi, b: u64 in rsi" in ctx
+    assert "Returns nothing: only memory counts." in ctx and prompt.MEMORY_NOTE in ctx
+    assert prompt.MEMORY_NOTE not in prompt.target_context(T, [], "")

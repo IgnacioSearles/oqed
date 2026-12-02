@@ -11,7 +11,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 
-from .targets import ARG_REGS, Target, bit_width, c_signature
+from .targets import ARG_REGS, ArgType, Target, bit_width, buffer, c_signature
 from .toolchain import DATA_DIRECTIVE, data_start
 
 SYSTEM = """You are an expert x86-64 performance engineer acting as a superoptimizer.
@@ -60,13 +60,37 @@ Reply in exactly this format:
 </asm>"""
 
 
-def _arg_reg(i: int, t: str) -> str:
-    return ARG_REGS[i] if bit_width(t) == 64 else "e" + ARG_REGS[i][1:]  # rdi -> edi
+def _arg_reg(i: int, t: ArgType) -> str:
+    if buffer(t) or bit_width(t) == 64:
+        return ARG_REGS[i]
+    return "e" + ARG_REGS[i][1:]  # rdi -> edi
+
+
+def _arg_note(i: int, t: ArgType) -> str:
+    name = chr(ord("a") + i)
+    if (b := buffer(t)) is None:
+        return f"{name}: {t} in {_arg_reg(i, t)}"
+    n = f"{b.count}" if b.count is not None else chr(ord("a") + b.count_arg)
+    return f"{name}: pointer to {n} elements of {b.elem} ({n} * {b.elem_bytes} bytes) in {ARG_REGS[i]}"
 
 
 def _type_notes(target: Target) -> str:
-    args = ", ".join(f"{chr(ord('a') + i)}: {t} in {_arg_reg(i, t)}" for i, t in enumerate(target.args))
+    args = ", ".join(_arg_note(i, t) for i, t in enumerate(target.args))
+    if target.ret == "void":
+        return f"Arguments: {args}. Returns nothing: only memory counts."
     return f"Arguments: {args}. Return: {target.ret} in {'rax' if bit_width(target.ret) == 64 else 'eax'}."
+
+
+MEMORY_NOTE = (
+    "This function works on memory through its pointer arguments. What must match the C is the "
+    "return value (if any) and every byte of every buffer afterwards. The contract: each pointer "
+    "is valid for exactly the elements stated above and is never NULL; a buffer may end right "
+    "before an unmapped page, so never read or write past its end (not even to round up to a "
+    "vector width: handle the tail) and never touch memory before its start; buffers never "
+    "overlap; a pointer is aligned only to its element size. Lengths are anywhere from 0 to a few "
+    "hundred elements. Speed is measured by calling the function over a spread of lengths, so "
+    "optimize the time per call, loops included, not one path's latency."
+)
 
 
 @dataclass
@@ -118,6 +142,8 @@ def target_context(
             f"throughput {b.mca_rthroughput} cycles{m}):\n```asm\n{b.asm.rstrip()}\n```"
         )
     parts.append(f"llvm-mca report for the clang output:\n```\n{mca_report.strip()}\n```")
+    if target.has_memory:
+        parts.append(MEMORY_NOTE)
     if latency_note:
         parts.append(latency_note)
     return "\n\n".join(parts)
