@@ -30,9 +30,8 @@ from . import fixup, harness
 from .isa import forbidden_instructions, isa_violations
 from .prompt import SYSTEM, BaselineInfo, ParseError, parse_reply, target_context
 from .search import _describe_failure, _fix
-from .targets import Target
+from .targets import ARG_REGS, Target
 from .toolchain import DEFAULT_MARCH, DEFAULT_MCPU, ToolError, assemble, compile_to_asm, mca
-from .verify import loop_heads
 
 CORRECT_CREDIT = 0.1  # what correct code earns at any speed
 SPEEDUP_CAP = 4.0  # the speedup that earns full reward
@@ -108,6 +107,15 @@ def score(speedup: float) -> float:
     return round(CORRECT_CREDIT + (1 - CORRECT_CREDIT) * gain, 4)
 
 
+def _timed_speedup(target: Target, ref: Reference, ref_code: bytes, asm: str, code: bytes) -> float:
+    """Clang's time over the candidate's, on this CPU. A function of register arguments is timed as a chain
+    of inlined copies (`harness.chain_kernel`): timed per call, both would sit on the call's own overhead,
+    longer than most such functions take. Functions over buffers are timed per call, over memory inputs."""
+    if target.has_memory or len(target.args) > len(ARG_REGS):
+        return harness.speedup(ref_code, code, target)
+    return harness.chained_speedup(ref.asm, asm, target)
+
+
 def grade(
     target: Target, ref: Reference, reply: str, march: str = DEFAULT_MARCH, mcpu: str = DEFAULT_MCPU
 ) -> Grade:
@@ -138,26 +146,9 @@ def grade(
     if not res.passed:
         return fail("test", _describe_failure("test", res.reason, res.counterexample))
 
-    estimable = not target.has_memory and not loop_heads(code) and not loop_heads(ref_code)
-    if estimable and ref.mca_latency > 0:
-        try:
-            est = mca(asm, target, mcpu)
-        except ToolError:
-            est = None  # llvm-mca can't read some asm gas takes; time it instead
-        if est is not None and est.latency > 0:
-            speedup = round(ref.mca_latency / est.latency, 3)
-            return Grade(
-                score=score(speedup),
-                stage="ok",
-                feedback=f"correct; llvm-mca latency {est.latency} vs clang -O3 {ref.mca_latency} "
-                f"({speedup}x)",
-                speedup=speedup,
-                speed_source="mca",
-                asm=asm,
-            )
     try:
-        measured = harness.speedup(ref_code, code, target)
-    except RuntimeError as e:
+        measured = _timed_speedup(target, ref, ref_code, asm, code)
+    except (RuntimeError, ToolError) as e:
         return fail("benchmark", f"benchmark: {e}")
     # Timing on a busy machine wobbles a few percent even when paired: inside the band it is a tie, so copying
     # the reference can never earn more than correctness.
@@ -165,7 +156,7 @@ def grade(
     return Grade(
         score=score(speedup),
         stage="ok",
-        feedback=f"correct; measured {speedup}x the speed of clang -O3 (timed per call, alternating with it)",
+        feedback=f"correct; measured {speedup}x the speed of clang -O3 (timed alternating with it)",
         speedup=speedup,
         speed_source="measured",
         asm=asm,

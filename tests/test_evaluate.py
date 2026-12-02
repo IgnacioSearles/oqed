@@ -48,7 +48,9 @@ def test_regrade_uses_the_stored_assembly(problems):
     p0 = problems[0]
     stale = evaluate.Sample(problem=p0.name, source=p0.source, index=0, score=0.9, stage="ok", speedup=3.0,
                             feedback="old", asm=p0.ref_asm, tokens_out=7)  # fmt: skip
-    unparsed = evaluate.Sample(problem=p0.name, source=p0.source, index=1, score=0.0, stage="parse", feedback="x")
+    unparsed = evaluate.Sample(
+        problem=p0.name, source=p0.source, index=1, score=0.0, stage="parse", feedback="x"
+    )
     new, kept = evaluate.regrade([stale, unparsed], problems, workers=1)
     assert new.speedup == 1.0 and new.score == 0.1 and new.tokens_out == 7
     assert kept == unparsed

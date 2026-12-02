@@ -31,7 +31,7 @@ def refs():
 def test_faster_rewrite_scores_above_correct_credit(refs):
     t, ref = refs("round_up_pow2_u32")
     g = rl.grade(t, ref, reply(*ROUND_UP_GOOD))
-    assert g.stage == "ok" and g.speed_source == "mca"
+    assert g.stage == "ok" and g.speed_source == "measured"
     assert g.speedup > 1 and rl.CORRECT_CREDIT < g.score <= 1
 
 
