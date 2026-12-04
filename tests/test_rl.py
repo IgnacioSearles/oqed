@@ -183,3 +183,18 @@ def test_copying_the_reference_is_a_tie_when_timed(tmp_path):
 def test_agent_note_states_the_check_budget():
     assert "at most 4 times" in rl.agent_system(4) and rl.agent_system(4).startswith(rl.SYSTEM)
     assert "at most" not in rl.AGENT_NOTE
+
+
+def test_analyze_explains_without_grading():
+    t = load_target("clamp_u8")
+    ref = rl.reference(t)
+    out = rl.analyze(t, ref, ref.asm)
+    assert "not the graded timing" in out and "yours:" in out and "clang -O3:" in out
+    assert "Instruction Info:" in out and "Resources:" not in out
+    assert rl.analyze(t, ref, "frobnicate eax\nret").startswith("assemble:")
+    assert rl.analyze(t, ref, "done:").startswith("assemble:")  # no instructions
+
+
+def test_agent_note_offers_analyze_only_with_its_budget():
+    assert "`analyze`" in rl.agent_system(8, 4) and "at most 4 times" in rl.agent_system(8, 4)
+    assert "`analyze`" not in rl.agent_system(8)

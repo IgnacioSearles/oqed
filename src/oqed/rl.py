@@ -72,21 +72,30 @@ SPEED_NOTE = (
 )
 
 
-def agent_note(max_checks: int | None = None) -> str:
-    """The `check` tool's instructions. With `max_checks`, the budget is stated: a model that does not know it
-    spends its turns on checks the environment refuses and never answers."""
+def agent_note(max_checks: int | None = None, max_analyses: int | None = None) -> str:
+    """The tools' instructions. With `max_checks`, the budget is stated: a model that does not know it
+    spends its turns on checks the environment refuses and never answers. With `max_analyses`, the
+    `analyze` tool is offered."""
     limit = f"You may call it at most {max_checks} times." if max_checks is not None else "Calls are limited."
-    return (
+    note = (
         "You have a `check` tool. Pass it a function body (what you would put in <asm>) and it says "
         "whether the code assembles, whether it matches the C on the test inputs (or the first input "
         f"where it doesn't), and how fast it is against clang -O3. {limit} Your final reply, "
         "in the format above, is the answer that gets graded: if you change a body after checking it, "
         "check it again, since a wrong final answer scores nothing."
     )
+    if max_analyses:
+        note += (
+            " You also have an `analyze` tool: pass it a body and it shows llvm-mca's estimate of "
+            "where the cycles go (the critical dependency chain, port pressure, each instruction's "
+            "latency) beside clang's numbers. It is an estimate that does not test or time anything. "
+            f"You may call it at most {max_analyses} times."
+        )
+    return note
 
 
-def agent_system(max_checks: int | None = None) -> str:
-    return f"{SYSTEM}\n\n{agent_note(max_checks)}"
+def agent_system(max_checks: int | None = None, max_analyses: int | None = None) -> str:
+    return f"{SYSTEM}\n\n{agent_note(max_checks, max_analyses)}"
 
 
 AGENT_NOTE = agent_note()
@@ -114,6 +123,60 @@ def check(
     return grade(target, ref, f"<asm>\n{asm}\n</asm>", march, mcpu).feedback
 
 
+# The parts of an llvm-mca report worth a model's context: the bottleneck summary and the critical
+# sequence, then each instruction's latency. The per-port pressure tables after them are long and say
+# little more.
+_MCA_FROM = ("Cycles with backend pressure", "No resource or data dependency bottlenecks")
+_MCA_TABLE = "Instruction Info:"
+_MCA_END = "Resources:"
+
+
+def _bottlenecks(report: str) -> str:
+    start = min((i for i in (report.find(m) for m in _MCA_FROM) if i >= 0), default=-1)
+    table = report.find(_MCA_TABLE)
+    end = report.find(_MCA_END, max(table, 0))
+    if start < 0 or table < 0:
+        return report[:3000].strip()
+    return (report[start:table].strip() + "\n\n" + report[table : end if end > 0 else None].strip()).strip()
+
+
+def _estimate_line(who: str, r) -> str:
+    return (
+        f"{who}: {r.instructions} instructions, {r.uops} uops, latency ~{r.latency} cycles, "
+        f"~{r.rthroughput} cycles per call back to back"
+    )
+
+
+def analyze(target: Target, ref: Reference, asm: str, mcpu: str = DEFAULT_MCPU) -> str:
+    """The `analyze` tool: llvm-mca's static picture of a body beside clang's, to reason about where
+    the cycles go. It informs and never grades: its estimates disagreed with the CPU too often to be
+    paid (see the module docstring), so it says so to the model."""
+    try:
+        _, body = parse_reply(f"<asm>\n{asm}\n</asm>", target.function)
+    except ParseError as e:
+        return f"parse: {e}"
+    body, _ = _fix(body, relocations=False)
+    try:
+        if not assemble(body):
+            return "assemble: the body has no instructions"
+    except ToolError as e:
+        return _assemble_failure(body, e)
+    try:
+        mine = mca(body, target, mcpu)
+    except ToolError as e:
+        return f"llvm-mca could not read the body: {str(e).strip().splitlines()[-1][:300]}"
+    lines = [
+        f"llvm-mca estimate for {mcpu}: a static model, not the graded timing. It reads the body as "
+        "one straight line, so it does not follow branches or loops; only `check` measures speed.",
+        _estimate_line("yours", mine),
+    ]
+    try:
+        lines.append(_estimate_line("clang -O3", mca(ref.asm, target, mcpu)))
+    except ToolError:
+        pass
+    return "\n".join(lines) + "\n\nWhere the cycles go in yours:\n" + _bottlenecks(mine.report)
+
+
 def score(speedup: float) -> float:
     gain = min(max(math.log(speedup) / math.log(SPEEDUP_CAP), 0.0), 1.0)
     return round(CORRECT_CREDIT + (1 - CORRECT_CREDIT) * gain, 4)
@@ -126,6 +189,12 @@ def _timed_speedup(target: Target, ref: Reference, ref_code: bytes, asm: str, co
     if target.has_memory or len(target.args) > len(ARG_REGS):
         return harness.speedup(ref_code, code, target)
     return harness.chained_speedup(ref.asm, asm, target)
+
+
+def _assemble_failure(asm: str, e: ToolError) -> str:
+    errs = fixup.errors(asm)
+    detail = "; ".join(x.describe() for x in errs[:4]) or str(e).splitlines()[-1].split("Error: ")[-1]
+    return f"assemble: {detail}"
 
 
 def grade(
@@ -145,9 +214,7 @@ def grade(
     try:
         code = assemble(asm)
     except ToolError as e:
-        errs = fixup.errors(asm)
-        detail = "; ".join(x.describe() for x in errs[:4]) or str(e).splitlines()[-1].split("Error: ")[-1]
-        return fail("assemble", f"assemble: {detail}")
+        return fail("assemble", _assemble_failure(asm, e))
     if not code:  # only comments, labels or directives: nothing to run
         return fail("assemble", "assemble: the body has no instructions")
     if bad := forbidden_instructions(code) or isa_violations(code, march):
