@@ -343,3 +343,25 @@ def test_search_on_a_buffer_function(tmp_path):
     assert "crashed" in rejected["test"].reason
     assert rejected["test"].counterexample["a"].startswith("u8[")
     assert "not faster" in rejected["benchmark"].reason  # correct, but clang's loop is vectorized
+
+
+def test_mca_summary_drops_per_instruction_tables_of_a_long_report():
+    summary = (
+        "Iterations: 200\nBlock RThroughput: 184.5\n\nThroughput Bottlenecks:\n  Resource Pressure [ 32% ]\n"
+    )
+    tables = (
+        "Critical sequence based on the simulation:\n" + "x" * 30_000 + "\nInstruction Info:\n" + "y" * 30_000
+    )
+    pressure = "Resource pressure per iteration:\n[0] [1]\n4.0 3.0\n\n"
+    report = (
+        summary
+        + tables
+        + "\nResources:\n[0] - Zn3ALU0\n\n"
+        + pressure
+        + "Resource pressure by instruction:\n"
+        + "z" * 9
+    )
+    short = prompt.mca_summary(report)
+    assert short.startswith(summary.rstrip()) and "4.0 3.0" in short
+    assert "x" * 100 not in short and "y" * 100 not in short and "zzz" not in short
+    assert prompt.mca_summary(summary) == summary  # one that fits stays whole

@@ -124,6 +124,28 @@ class SearchState:
     best_report: str | None = None  # llvm-mca bottleneck analysis of the current best
 
 
+# llvm-mca's per-instruction tables grow with the function: 300k characters for protobuf-c's
+# 1,000-instruction get_packed_size, past a 131k-token context such as gpt-oss's. Past this size the
+# prompt keeps the summary and the per-iteration resource pressure.
+MCA_REPORT_CHARS = 20_000
+
+
+def mca_summary(report: str, limit: int = MCA_REPORT_CHARS) -> str:
+    """The report as it is when it fits in `limit` characters; else its summary and per-iteration pressure."""
+    if len(report) <= limit:
+        return report
+    cuts = [i for i in (report.find("Critical sequence"), report.find("Instruction Info:")) if i > 0]
+    head = report[: min(cuts)] if cuts else report[:limit]
+    start, end = (
+        report.find("Resource pressure per iteration:"),
+        report.find("Resource pressure by instruction:"),
+    )
+    pressure = report[start:end] if 0 <= start < end else ""
+    return (
+        f"{head.rstrip()}\n\n{pressure.strip()}\n\n(per-instruction tables left out: too long for the prompt)"
+    )
+
+
 def target_context(
     target: Target, baselines: list[BaselineInfo], mca_report: str, latency_note: str = ""
 ) -> str:
@@ -143,7 +165,7 @@ def target_context(
             f"{tp}{m}):\n```asm\n{b.asm.rstrip()}\n```"
         )
     if mca_report:
-        parts.append(f"llvm-mca report for the clang output:\n```\n{mca_report.strip()}\n```")
+        parts.append(f"llvm-mca report for the clang output:\n```\n{mca_summary(mca_report).strip()}\n```")
     if target.has_memory:
         parts.append(MEMORY_NOTE)
     if latency_note:
