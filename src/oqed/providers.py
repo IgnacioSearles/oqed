@@ -62,6 +62,16 @@ MODELS: dict[str, ModelSpec] = {
         # Base models for the RL baseline, through Hugging Face's router (billed to the HF account).
         ModelSpec("gpt-oss-20b", "openai/gpt-oss-20b", HF_ROUTER_URL, "HF_TOKEN", True, 16),
         ModelSpec("gpt-oss-120b", "openai/gpt-oss-120b", HF_ROUTER_URL, "HF_TOKEN", True, 16),
+        # A model we serve ourselves (vLLM, an OpenAI-compatible server): base gpt-oss or an RL-trained one.
+        # Paid by the GPU hour, not per token, so unpriced. vLLM takes any key unless started with --api-key.
+        ModelSpec(
+            "local",
+            os.environ.get("OQED_LOCAL_MODEL", ""),
+            os.environ.get("OQED_LOCAL_URL", "http://localhost:8000/v1"),
+            "OQED_LOCAL_KEY",
+            True,
+            int(os.environ.get("OQED_LOCAL_CONCURRENCY", "16")),
+        ),
     ]
 }
 

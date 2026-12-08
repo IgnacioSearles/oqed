@@ -465,6 +465,10 @@ def optimize(
     candidates: int = typer.Option(24, help="model calls per function, at most"),
     tricks: int = typer.Option(3, help="verified wins on similar functions shown in each prompt (0: none)"),
     rescan: bool = typer.Option(False, help="scan again even if nothing changed since the last scan"),
+    volume: str = typer.Option("spark-contributor", help="volume-tier model (see oqed.providers.MODELS)"),
+    reasoning: str = typer.Option("wonder", help="reasoning-tier model"),
+    volume_effort: str = "low",
+    reasoning_effort: str = "high",
 ):
     """Write winners to oqed.lock for oqed-cc. Given a project (a directory or
     a git URL) or nothing, optimizes that whole project: writes oqed.toml with
@@ -527,10 +531,15 @@ def optimize(
         from_run = asyncio.run(
             run_search(
                 chosen,
-                get_provider("spark-contributor"),
-                get_provider("wonder"),
+                get_provider(volume),
+                get_provider(reasoning),
                 SearchConfig(
-                    max_usd=max_usd, first_wave_reasoning=wonder, candidates=candidates, tricks=tricks
+                    max_usd=max_usd,
+                    first_wave_reasoning=wonder,
+                    candidates=candidates,
+                    tricks=tricks,
+                    volume_effort=volume_effort,
+                    reasoning_effort=reasoning_effort,
                 ),
                 on_event=_print_event,
                 scanned=scanned,
