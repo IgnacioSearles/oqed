@@ -1,0 +1,9 @@
+zlib base unsloth/gpt-oss-20b-BF16 20261208-020500-4815
+protobuf-c base unsloth/gpt-oss-20b-BF16 20261208-022314-b503
+zlib trained neich-cereales/oqed-zero-gpt-oss-20b-run4 20261208-030311-dc46
+protobuf-c trained neich-cereales/oqed-zero-gpt-oss-20b-run4 20261208-031041-df8d
+protobuf-c base-small unsloth/gpt-oss-20b-BF16 20261208-233817-8354 (cut at 35m)
+cJSON base-small unsloth/gpt-oss-20b-BF16 20261209-001324-4b9f
+protobuf-c trained-small neich-cereales/oqed-zero-gpt-oss-20b-run4 20261209-004439-6c48
+cJSON trained-small neich-cereales/oqed-zero-gpt-oss-20b-run4 20261209-005731-a420
+protobuf-c run3-small neich-cereales/oqed-zero-gpt-oss-20b 20261209-013639-005a (cut at 35m)
